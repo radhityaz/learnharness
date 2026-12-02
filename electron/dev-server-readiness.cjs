@@ -10,7 +10,7 @@ const https = require("node:https");
  * @param {{signal?: AbortSignal, timeoutMs?: number, retryMs?: number}} [options]
  * @returns {Promise<void>}
  */
-async function waitForDevServer(url, { signal, timeoutMs = 30000, retryMs = 200 } = {}) {
+async function waitForDevServer(url, { signal, timeoutMs = 180000, retryMs = 200 } = {}) {
 	const target = new URL(url);
 	const transport = target.protocol === "http:" ? http : target.protocol === "https:" ? https : null;
 	if (!transport) throw new Error("Development server URL must use HTTP or HTTPS");
