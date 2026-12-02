@@ -107,13 +107,13 @@ export function courseVisibleIds(
 
 /** Courses present in the graph with their proposition counts, largest first. */
 export function graphCourses(snapshot: {
-	propositions: readonly { id: string }[];
+	propositions?: readonly { id: string }[];
 	nodeSessions: Readonly<Record<string, readonly string[]>>;
 	sourceCourses?: Readonly<Record<string, readonly string[]>>;
 }): { course: string; nodes: number }[] {
 	const of = snapshot.sourceCourses ?? {};
 	const counts = new Map<string, number>();
-	for (const node of snapshot.propositions) {
+	for (const node of snapshot.propositions ?? []) {
 		const courses = new Set((snapshot.nodeSessions[node.id] ?? []).flatMap((s) => of[s] ?? []));
 		for (const c of courses) counts.set(c, (counts.get(c) ?? 0) + 1);
 	}

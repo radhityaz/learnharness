@@ -13,6 +13,9 @@ Supporting declaration used by a public type. This is not an additional runtime 
 Teaching-session phases derived sequentially from transcript events,
 not from plan-tree occupancy or an explicit plan-acceptance flag:
 
+- prime: optional opening phase (course materials installed): from the
+  first materi tool call made before any probe activity, until prime_done
+  has a successful tool result (or, defensively, the first probe call).
 - probe: until probe_done has a successful tool result.
 - plan: after probe completion, until a node-tagged teaching question call.
 - teach: from that first call onward, without waiting for its answer.
@@ -22,8 +25,9 @@ supply the teaching boundary. Native-record summaries and projected-view
 dividers use the same event boundaries; presenting a plan alone does not
 advance the displayed phase to teach.
 
-The three phases of a session, as the picker / header / dividers see them.
+The phases of a session, as the picker / header / dividers see them.
+(The name predates the optional prime phase; it is kept for its importers.)
 
 ```ts
-export type Phase3 = "probe" | "plan" | "teach";
+export type Phase3 = "prime" | "probe" | "plan" | "teach";
 ```
