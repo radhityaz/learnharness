@@ -371,6 +371,7 @@ export interface GraphSnapshot {
     sessions: Record<string, string>;
     fileSources: Record<string, string>;
     nodeSessions: Record<string, string[]>;
+    sourceCourses?: Record<string, string[]>;
     clusters: Cluster[];
     positions?: Record<string, Position>;
 }
@@ -389,6 +390,7 @@ export interface GraphSnapshot {
 - [sessions](#graphsnapshot-sessions)
 - [fileSources](#graphsnapshot-filesources)
 - [nodeSessions](#graphsnapshot-nodesessions)
+- [sourceCourses](#graphsnapshot-sourcecourses)
 - [clusters](#graphsnapshot-clusters)
 - [positions](#graphsnapshot-positions)
 
@@ -477,6 +479,17 @@ nodeId → chatIds that touched the node (click-through provenance).
 
 ```ts
 nodeSessions: Record<string, string[]>;
+```
+
+### GraphSnapshot sourceCourses
+
+sourceId → course ids (matkul) the source belongs to, read from the
+chat's materi search results or the notes file's path
+(core/graph-courses.ts). Sources without evidence are absent. Optional
+so older snapshots and hand-built fixtures stay valid.
+
+```ts
+sourceCourses?: Record<string, string[]>;
 ```
 
 ### GraphSnapshot clusters

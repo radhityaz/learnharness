@@ -1109,14 +1109,14 @@ export function GraphView({
 	const listedFolders = useMemo(() => {
 		if (!organization || !snapshot) return new Set<string>();
 		const sources = new Set<string>();
-		for (const node of snapshot.propositions) for (const id of snapshot.nodeSessions[node.id] ?? []) sources.add(id);
+		for (const node of snapshot.propositions ?? []) for (const id of snapshot.nodeSessions[node.id] ?? []) sources.add(id);
 		return graphFolderIds(organization, sources);
 	}, [organization, snapshot]);
 	const folderVisibleIds = useMemo(() => !organization || !snapshot ? null : graphFolderVisibleIds({
 		organization,
 		selected: folderSelection,
 		listed: listedFolders,
-		propositionIds: snapshot.propositions.map((node) => node.id),
+		propositionIds: (snapshot.propositions ?? []).map((node) => node.id),
 		nodeSources: snapshot.nodeSessions,
 		impLinks: snapshot.impLinks,
 	}), [organization, snapshot, folderSelection, listedFolders]);
