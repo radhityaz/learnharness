@@ -1,6 +1,6 @@
 "use client";
 
-import { DownloadIcon, MaximizeIcon } from "lucide-react";
+import { DownloadIcon, MaximizeIcon, ZoomInIcon } from "lucide-react";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
@@ -60,8 +60,8 @@ export function ImageCard({ part }: ArtifactPartProps) {
 }
 
 /** Priming's course page (materi_page): same stored snapshot as show_image,
- *  shown at the column's full width so the slide text is readable, and
- *  labelled with its document and page instead of "Image". */
+ *  shown as a small preview that opens the pan/zoom overlay, and labelled
+ *  with its document and page instead of "Image". */
 export function MateriPageCard({ part }: ArtifactPartProps) {
 	if (part.state !== "output-available") return <ToolCallCard part={part} />;
 	const image = part.output;
@@ -89,6 +89,22 @@ function StoredImageCard({ details, variant = "figure" }: { details: ShowImageDe
 	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} variant={variant} />;
 }
 
+/** The picture itself: a course page as a 15rem-tall preview, any other image up to 60vh. */
+function PictureImg({ image, page }: { image: ImageSnapshot & Pick<ShowImageDetails, "path" | "caption">; page: ReturnType<typeof materiPageLabel> | null }) {
+	return (
+		// An in-memory image from the record; no Next image optimization.
+		// eslint-disable-next-line @next/next/no-img-element
+		<img
+			src={`data:${image.mimeType};base64,${image.data}`}
+			alt={image.caption ?? (page ? `${page.title}${page.page ? `, page ${page.page}` : ""}` : baseName(image.path))}
+			width={image.width}
+			height={image.height}
+			className={page ? "block h-60 w-auto max-w-full object-contain" : "block h-auto w-auto max-h-[60vh] max-w-full"}
+			draggable={false}
+		/>
+	);
+}
+
 /** Resolved presentation shared by inline display, download and fullscreen. */
 export function ImagePresentation({ image, variant = "figure" }: { image: ImageSnapshot & Pick<ShowImageDetails, "path" | "caption">; variant?: "figure" | "page" }) {
 	const page = variant === "page" ? materiPageLabel(image.path) : null;
@@ -101,20 +117,25 @@ export function ImagePresentation({ image, variant = "figure" }: { image: ImageS
 		/* Auto dimensions let the width/60vh constraints scale the whole picture
 		   proportionally, never enlarge it. The wrapper hugs its displayed width;
 		   w-0 + min-w-full keeps the caption from widening the card. */
-		<figure className={page ? "my-4 w-full" : "my-4 mx-auto w-fit max-w-full"} data-testid={page ? "materi-page-card" : "image-card"}>
-			<div className={page ? "w-full overflow-hidden rounded-lg" : "w-fit max-w-full overflow-hidden rounded-lg"}>
-				{/* An in-memory image from the record; no Next image optimization. */}
-				{/* eslint-disable-next-line @next/next/no-img-element */}
-				<img
-					src={`data:${image.mimeType};base64,${image.data}`}
-					alt={image.caption ?? (page ? `${page.title}${page.page ? `, page ${page.page}` : ""}` : baseName(image.path))}
-					width={image.width}
-					height={image.height}
-					// A course page is read, not glanced at: full column width,
-					// no height cap (a portrait handout page would shrink to a stamp).
-					className={page ? "block h-auto w-full" : "block h-auto w-auto max-h-[60vh] max-w-full"}
-					draggable={false}
-				/>
+		<figure className={page ? "my-4 w-fit min-w-[18rem] max-w-full" : "my-4 mx-auto w-fit max-w-full"} data-testid={page ? "materi-page-card" : "image-card"}>
+			<div className="w-fit max-w-full overflow-hidden rounded-lg">
+				{/* A course page is a small preview (owner 2026-12-03, like Claude
+				    Code's image snippets): 15rem tall; clicking it, or the
+				    magnifier, opens the pan/zoom overlay to read it. */}
+				{page && overlay ? (
+					<button
+						type="button"
+						aria-label="Open page preview"
+						title="Click to zoom"
+						onClick={() => overlay.openFigure(imageSvgDocument(image), false)}
+						data-testid="materi-page-preview"
+						className="block cursor-zoom-in"
+					>
+						<PictureImg image={image} page={page} />
+					</button>
+				) : (
+					<PictureImg image={image} page={page} />
+				)}
 			</div>
 			<figcaption className="mt-2 flex w-0 min-w-full items-start justify-between gap-2">
 				<div className="flex min-w-0 items-baseline gap-2">
@@ -126,7 +147,7 @@ export function ImagePresentation({ image, variant = "figure" }: { image: ImageS
 						<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">Image</span>
 					)}
 					{page && <span className="min-w-0 truncate text-xs text-muted-foreground/80" title={image.path}>{page.title}</span>}
-					{image.caption && (
+					{image.caption && !page && (
 						<span className="text-sm text-muted-foreground" data-testid="image-caption">
 							{image.caption}
 						</span>
@@ -146,17 +167,23 @@ export function ImagePresentation({ image, variant = "figure" }: { image: ImageS
 					{overlay && (
 						<button
 							type="button"
-							aria-label="Open image fullscreen"
-							title="Open fullscreen"
+							aria-label={page ? "Zoom page" : "Open image fullscreen"}
+							title={page ? "Zoom page" : "Open fullscreen"}
 							onClick={() => overlay.openFigure(imageSvgDocument(image), false)}
 							data-testid="image-open"
 							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
-							<MaximizeIcon className="size-3.5" />
+							{page ? <ZoomInIcon className="size-3.5" /> : <MaximizeIcon className="size-3.5" />}
 						</button>
 					)}
 				</div>
 			</figcaption>
+			{/* A page's caption gets its own line: beside a small preview it would wrap a word per line. */}
+			{page && image.caption && (
+				<p className="mt-1 w-0 min-w-full text-sm text-muted-foreground" data-testid="image-caption">
+					{image.caption}
+				</p>
+			)}
 		</figure>
 	);
 }
