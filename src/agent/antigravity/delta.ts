@@ -3,6 +3,7 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
 import type { AcpContentBlock } from "./acp-client.ts";
+import { AGY_PROVIDER } from "./constants.ts";
 import { APP_PREFIX } from "./prompt.ts";
 
 /**
@@ -18,7 +19,7 @@ import { APP_PREFIX } from "./prompt.ts";
  */
 
 /** Assistant messages produced through agy carry this provider. */
-export const AGY_PROVIDER = "antigravity";
+export { AGY_PROVIDER };
 
 /** Index of the first message agy has not seen. A watermark that is no
  *  longer in the record (its message was never persisted) falls back to

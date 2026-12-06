@@ -13,12 +13,14 @@ import {
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { lazyApi, lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { type ModelRole } from "../../config.ts";
+import { PATHS, type ModelRole } from "../../config.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
+import { createAgyProvider } from "./antigravity/provider.ts";
+import { readAgyCatalog } from "./antigravity/catalog.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
 import { streamClaudeCode } from "./claude-code/stream.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
@@ -117,6 +119,8 @@ export function piModels() {
 				: provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
+		// Antigravity: listed from the cached agy catalog; never streamed (agy-agent.ts).
+		collection.setProvider(createAgyProvider(() => readAgyCatalog(PATHS.data)));
 	}
 	providerSource?.sync(collection);
 	return collection;

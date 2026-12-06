@@ -44,6 +44,9 @@ export const AGY_FRAGMENT = [
 /** What a question tool returns to agy once the question is on screen. */
 export const AGY_QUESTION_POSED_TEXT = "Question shown to the learner. End your turn now; their answer arrives in a later message.";
 
+/** The Retry request: LearnHarness never resends history, so agy is asked. */
+export const AGY_RETRY_NOTE = `${APP_PREFIX} The learner asked for a fresh answer: your previous reply failed or was not useful. Answer again.`;
+
 /** What agy gets for any tool call after a question has been posed. */
 export const AGY_AWAITING_ANSWER_TEXT = "A question is waiting for the learner's answer. End your turn now.";
 

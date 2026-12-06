@@ -9,7 +9,8 @@ import { newMessageId, type LhMessage } from "../../core/native-messages.ts";
 import { pluginQuestionLedgerFor } from "../plugin-question-tools.ts";
 import type { AgentKind } from "../teacher-agent.ts";
 import type { AcpPromptResult, AcpUpdate, AcpUsage } from "./acp-client.ts";
-import { AGY_PROVIDER, deliveryStart, renderDelta } from "./delta.ts";
+import { AGY_API, AGY_PROVIDER } from "./constants.ts";
+import { deliveryStart, renderDelta } from "./delta.ts";
 import { decidePermission, type AgyToolCall, type AgyToolHost, type AgyToolOutcome } from "./mcp-server.ts";
 import { AGY_AWAITING_ANSWER_TEXT, AGY_QUESTION_POSED_TEXT, phaseBrief, type AgyPromptParts } from "./prompt.ts";
 import type { AgySessions, AgyLiveSession } from "./sessions.ts";
@@ -36,7 +37,7 @@ import type { AgySessions, AgyLiveSession } from "./sessions.ts";
  * A steer during a prompt cancels it and sends again with the steer.
  */
 
-export const AGY_API = "antigravity-acp";
+export { AGY_API };
 
 export type AgyAgentOptions = {
 	/** The phase's ordinary LearnHarness agent: prompt, tools and hooks. */
@@ -54,6 +55,8 @@ export type AgyAgentOptions = {
 	state: AntigravityState | undefined;
 	saveState: (state: AntigravityState) => void;
 	onUsage?: (usage: Usage) => void;
+	/** An app note for agy at the start of this run's first prompt (Retry). */
+	note?: string;
 };
 
 type Listener = (event: AgentEvent, signal: AbortSignal) => Promise<void> | void;
@@ -226,12 +229,15 @@ export class AgyAgent {
 		});
 		this.live = live;
 		const agy = (): AntigravityState => this.agy ?? { sessionId: live.sessionId, deliveredThrough: null, phase: null };
+		let note = this.options.note;
 		while (!signal.aborted) {
 			const messages = this.record();
 			const blocks = [
 				...(agy().phase === kind ? [] : [{ type: "text" as const, text: phaseBrief(kind, this.options.prompt.phase) }]),
 				...renderDelta(messages.slice(deliveryStart(messages, agy().deliveredThrough))),
+				...(note ? [{ type: "text" as const, text: note }] : []),
 			];
+			note = undefined;
 			if (blocks.length === 0) return;
 			this.save({ ...agy(), sessionId: live.sessionId, deliveredThrough: lastPersistedId(messages) ?? agy().deliveredThrough, phase: kind });
 			this.cutForSteer = false;

@@ -42,6 +42,11 @@ import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblem
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
+import { AgyAgent } from "../agent/antigravity/agy-agent.ts";
+import { AGY_PROVIDER } from "../agent/antigravity/constants.ts";
+import type { AgyToolHost } from "../agent/antigravity/mcp-server.ts";
+import { AGY_RETRY_NOTE, agyPromptParts } from "../agent/antigravity/prompt.ts";
+import { antigravityRuntime } from "./antigravity-runtime.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
@@ -316,6 +321,21 @@ export async function handleChatInput(
 		return Response.json(envelope, { status: 503 });
 	}
 
+	// ANTIGRAVITY (design B, docs/antigravity.md): agy runs its own agent
+	// loop over the chat; LearnHarness never replays history into it. So a
+	// chat already answered by another provider cannot move to agy (start a
+	// new chat), while a chat leaving agy simply continues from its record.
+	const agy = conversation.provider === AGY_PROVIDER;
+	if (agy && !record.antigravity && record.messages.some((m) => m.role === "assistant" && m.provider !== AGY_PROVIDER)) {
+		return Response.json({ code: "antigravity-new-chat-only", error: "Antigravity can only be used from the start of a new chat." }, { status: 409 });
+	}
+	if (!agy && record.antigravity && !isTurnRunning(chatId)) {
+		try { await antigravityRuntime().closeChat(chatId); }
+		catch (error) { console.error(`[chat ${chatId}] closing the Antigravity session failed:`, error); }
+		stores.chatStore.saveAntigravityState(chatId, null);
+		record = stores.chatStore.getChat(chatId) ?? record;
+	}
+
 	// THE COMPACTION GATE (owner round 14, 2026-10-05 — the structural
 	// ruling: NOTHING model-facing for this chat interleaves with a
 	// running compaction): await any in-flight compaction (the settle
@@ -386,7 +406,8 @@ export async function handleChatInput(
 	};
 	const sideBudgetError = () => new Error(SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
-	await ensureCompacted(
+	// agy compacts its own context; the LearnHarness record stays whole.
+	if (!agy) await ensureCompacted(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
@@ -436,6 +457,15 @@ export async function handleChatInput(
 		catch (error) {
 			// Plugin startup failures must not make the native lesson unusable.
 			console.error("[plugins] Agent contributions unavailable:", error);
+		}
+	}
+	// The chat's MCP tool host: agy reaches the phase's tools through it.
+	let agyHost: AgyToolHost | undefined;
+	if (agy) {
+		try { agyHost = await antigravityRuntime().hostFor(chatId); }
+		catch (error) {
+			console.error(`[chat ${chatId}] Antigravity tool host failed:`, error);
+			return Response.json({ error: "Antigravity could not start its tool server." }, { status: 503 });
 		}
 	}
 	const compactedRecord = stores.chatStore.getChat(chatId);
@@ -600,7 +630,8 @@ export async function handleChatInput(
 	// tail to start continue(), so its temporary history omits the trailing
 	// failures only. Count that SAME temporary prefix at settlement, or the
 	// retained failures would make persistTurn skip genuinely new output.
-	const agentMessages = input.type === "retry" ? merged.filter((m) => !retryOmissions.has(m.id)) : merged;
+	// agy holds its own history, so nothing is omitted from its view.
+	const agentMessages = input.type === "retry" && !agy ? merged.filter((m) => !retryOmissions.has(m.id)) : merged;
 	const stagedAutomatic = isSubscriptionProvider(conversation.provider) && input.type === "steers";
 	let persistBaseCount = stagedAutomatic ? record.messages.length : agentMessages.length;
 	try {
@@ -746,7 +777,7 @@ export async function handleChatInput(
 	// split, no plan/question/job tools; the whole registry is
 	// problem + conclude. buildAgent stays honored (the test seam is
 	// uniform across kinds).
-	const constructed: TeachingAgent = buildAgent
+	const built: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching, priming })
 		: record.kind === "practice"
 			? createPracticeAgent(
@@ -820,6 +851,26 @@ export async function handleChatInput(
 					agentOpts,
 				);
 
+	// ANTIGRAVITY: the phase's agent supplies prompt, tools and hooks; agy's
+	// own loop runs the turn through the adapter (agy-agent.ts).
+	const agyKind = record.kind === "practice" ? "practice" : priming ? "primer" : teaching ? "teacher" : "prober";
+	const constructed: TeachingAgent = agy
+		? new AgyAgent({
+			inner: built,
+			kind: agyKind,
+			chatId,
+			sessions: antigravityRuntime().sessions,
+			host: agyHost!,
+			prompt: agyPromptParts(agyKind, effective.agent.prompts ?? {}, built.state.systemPrompt),
+			config: { model: engine.model.id, ...(engine.level && engine.level !== "off" ? { thought_level: engine.level } : {}) },
+			model: engine.model.id,
+			state: record.antigravity,
+			saveState: (state) => stores.chatStore.saveAntigravityState(chatId, state),
+			onUsage: collectUsage,
+			...(input.type === "retry" ? { note: AGY_RETRY_NOTE } : {}),
+		}).asAgent()
+		: built;
+
 	// A test-injected agent gets no usage collector (tests assert the
 	// transcript, not the money channel); when it's ours, usage flows through
 	// the factory's subscription (wired above via onUsage).
@@ -850,7 +901,11 @@ export async function handleChatInput(
 			// supplies the same fresh cargo on the first/recovery call, with
 			// normal lifecycle events and no extra provider request.
 			beforeCycle: () => {
-				for (const message of agentOpts.contextUpdates!(constructed.state.messages)) constructed.steer(message);
+				for (const message of agentOpts.contextUpdates!(constructed.state.messages)) {
+					constructed.steer(message);
+					// agy has no request-preparation hook: a handed-over entry is delivered.
+					if (agy) admittedSideIds.add((message as LhMessage).id);
+				}
 			},
 			// The coalescing window seam (COMPACTION LAW, 2026-10-09): tests
 			// tighten it via LH_UPDATE_FLUSH_MS; production rides the 100ms
@@ -953,7 +1008,7 @@ export async function handleChatInput(
 				// beneath-threshold record is a silent no-op. Skipped under
 				// tests (the extraction precedent — scripted chats are
 				// fixtures; the service itself is pinned directly).
-				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
+				if (process.env.NODE_ENV !== "test" && !agy && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
