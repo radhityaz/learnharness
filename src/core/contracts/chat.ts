@@ -47,10 +47,26 @@ export interface ChatRecord {
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */
 	sideChats?: SideChatThread[];
+	/** Antigravity (agy) chats only (design B, docs/antigravity.md): the
+	 * agy session that holds the conversation, and how far into `messages`
+	 * agy has already been told. LearnHarness never replays history into
+	 * agy; each turn sends only what follows the watermark. */
+	antigravity?: AntigravityState;
 	/** Schema version. Absence denotes version 1; writes stamp the current
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
 	version?: number;
+}
+
+/** An Antigravity chat's link to its agy session. */
+export interface AntigravityState {
+	/** agy's session id (resumed with `session/load` after a restart). */
+	sessionId: string;
+	/** Id of the last record message agy has seen; null before the first turn. */
+	deliveredThrough: string | null;
+	/** The agent phase whose instructions agy last received, so a phase
+	 * change sends the new phase's brief exactly once. */
+	phase: "primer" | "prober" | "teacher" | "practice" | null;
 }
 
 /** The chat record format this build writes and understands. */
