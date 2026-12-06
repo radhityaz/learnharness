@@ -42,6 +42,7 @@ import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblem
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
+import { ANTIGRAVITY_NEW_CHAT_ONLY, antigravityLocked } from "../core/antigravity.ts";
 import { AgyAgent } from "../agent/antigravity/agy-agent.ts";
 import { AGY_PROVIDER } from "../agent/antigravity/constants.ts";
 import type { AgyToolHost } from "../agent/antigravity/mcp-server.ts";
@@ -326,8 +327,8 @@ export async function handleChatInput(
 	// chat already answered by another provider cannot move to agy (start a
 	// new chat), while a chat leaving agy simply continues from its record.
 	const agy = conversation.provider === AGY_PROVIDER;
-	if (agy && !record.antigravity && record.messages.some((m) => m.role === "assistant" && m.provider !== AGY_PROVIDER)) {
-		return Response.json({ code: "antigravity-new-chat-only", error: "Antigravity can only be used from the start of a new chat." }, { status: 409 });
+	if (agy && antigravityLocked(record)) {
+		return Response.json({ code: "antigravity-new-chat-only", error: ANTIGRAVITY_NEW_CHAT_ONLY }, { status: 409 });
 	}
 	if (!agy && record.antigravity && !isTurnRunning(chatId)) {
 		try { await antigravityRuntime().closeChat(chatId); }

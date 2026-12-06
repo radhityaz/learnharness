@@ -41,6 +41,7 @@ export function ModelMenuList({
 	onPick,
 	footer,
 	vision,
+	unavailable,
 }: {
 	/** The full catalog — undefined while it loads. */
 	models: ModelCatalogEntry[] | undefined;
@@ -59,6 +60,9 @@ export function ModelMenuList({
 	 *  custom-endpoint model, whose capability the endpoint may not report.
 	 *  Image-capable ones float to the top. */
 	vision?: boolean;
+	/** Why a listed model can't be picked here (null = pickable); such rows
+	 *  stay visible, greyed, with the reason under them. */
+	unavailable?: (entry: ModelCatalogEntry) => string | null;
 }) {
 	// Vision slot: built-ins must report image input; custom-endpoint models
 	// stay selectable (the endpoint may not report a modality). Image-capable
@@ -75,6 +79,7 @@ export function ModelMenuList({
 				compare={(a, b) => a.id.localeCompare(b.id)}
 				prioritize={vision ? (m) => m.input.includes("image") : undefined}
 				isSelected={(m) => m.id === effectiveId && m.provider === (effectiveProvider ?? m.provider)}
+				isItemDisabled={unavailable ? (m) => unavailable(m) !== null : undefined}
 				onPick={onPick}
 				searchTestid="model-search"
 				listTestid="model-list"
@@ -93,6 +98,7 @@ export function ModelMenuList({
 						<span className="truncate">{subscriptionLabel(`${m.provider}:${m.id}`) ? `${subscriptionLabel(`${m.provider}:${m.id}`)} (subscription)` : m.provider} · {m.id}</span>
 						<span className="shrink-0 tabular-nums">{m.contextWindow === null ? "—" : formatTokens(m.contextWindow)}</span>
 					</span>
+					{unavailable?.(m) && <span className="text-muted-foreground" data-testid="model-option-unavailable">{unavailable(m)}</span>}
 				</>}
 			/>
 			{footer && (

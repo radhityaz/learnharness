@@ -537,14 +537,27 @@ export interface CompactionSettings {
 
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
+/** The Antigravity provider id. agy runs its own agent loop, so it only
+ *  ever runs the main conversation (strong slot / chat picker). */
+export const ANTIGRAVITY_PROVIDER = "antigravity";
+
+/** The `antigravity` settings section (docs/antigravity.md). */
+export interface AntigravitySettings {
+	enabled?: boolean;
+	/** Side questions in Antigravity chats; the model is never antigravity. */
+	sideQuestion?: RoleModelOverride;
+}
+
 export interface UserSettings {
 	version: number;
 	general?: GeneralSettings;
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
-	/** Explicit app-wide Antigravity (agy) opt-in; absent/invalid is off. */
-	antigravity?: { enabled?: boolean };
+	/** Antigravity (agy): the app-wide opt-in (absent/invalid is off) and
+	 *  the side-question model for Antigravity chats (agy can't answer
+	 *  side questions; absent falls back to the cheap slot). */
+	antigravity?: AntigravitySettings;
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -961,9 +974,14 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.antigravity !== undefined) {
 		const raw = r.antigravity;
-		out.antigravity = raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
-			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+		const section: AntigravitySettings = {};
+		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+			const a = raw as Record<string, unknown>;
+			if (typeof a.enabled === "boolean") section.enabled = a.enabled;
+			const side = sanitizeRoleOverride(a.sideQuestion);
+			if (side && side.model?.provider !== ANTIGRAVITY_PROVIDER) section.sideQuestion = side;
+		}
+		out.antigravity = section;
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

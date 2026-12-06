@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import { ANTIGRAVITY_NEW_CHAT_ONLY, ANTIGRAVITY_PROVIDER, antigravityLocked, type AntigravityState, type ChatSettings, type LhMessage, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -45,7 +45,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const [models, setModels] = useState<ModelsSettings | undefined>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
-	const [session, setSession] = useState<{ settings?: ChatSettings }>();
+	const [session, setSession] = useState<{ settings?: ChatSettings; agyLocked?: boolean }>();
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -61,8 +61,11 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const readRecord = useCallback(() => {
 		if (chatId) {
 			fetch(`/api/chats/${chatId}`)
-				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings }>; })
-				.then((body) => setSession({ settings: body.settings }))
+				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings; messages?: LhMessage[]; antigravity?: AntigravityState }>; })
+				.then((body) => setSession({
+					settings: body.settings,
+					agyLocked: antigravityLocked({ messages: body.messages ?? [], antigravity: body.antigravity }),
+				}))
 				.catch(() => {
 					/* same read-only posture as a models-section failure */
 				});
@@ -84,6 +87,15 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	useSettingsSaved((section) => {
 		if (section === "models") readRecord();
 	});
+
+	// A chat that another provider has answered can't move to Antigravity;
+	// re-read on open so a reply since mount is counted.
+	useEffect(() => {
+		if (open === "model" && chatId) readRecord();
+	}, [open, chatId, readRecord]);
+	const unavailable = session?.agyLocked
+		? (m: ModelCatalogEntry) => (m.provider === ANTIGRAVITY_PROVIDER ? ANTIGRAVITY_NEW_CHAT_ONLY : null)
+		: undefined;
 
 	// Dual-bound truth: chat mode displays the session's own record,
 	// falling back to Strong only for a successfully read legacy unstamped
@@ -316,6 +328,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						models={catalog?.models}
 						effectiveId={effectiveId}
 						effectiveProvider={effectiveProvider}
+						unavailable={unavailable}
 						onPick={pickModel}
 						footer={
 							catalog && catalog.models.length === 0

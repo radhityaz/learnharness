@@ -9,7 +9,7 @@ import { fuzzyScore } from "@/src/core";
 export function SearchMenuList<T>({
 	items, itemKey, searchTerms, compare, prioritize, isSelected, onPick, renderItem,
 	searchTestid, listTestid, optionTestid, placeholder, ariaLabel, loading, empty,
-	disabled = false,
+	disabled = false, isItemDisabled,
 }: {
 	items: readonly T[] | undefined;
 	itemKey: (item: T) => string;
@@ -30,6 +30,8 @@ export function SearchMenuList<T>({
 	loading?: string;
 	empty: string;
 	disabled?: boolean;
+	/** Rows shown but not pickable (the row explains why in its content). */
+	isItemDisabled?: (item: T) => boolean;
 }) {
 	const [query, setQuery] = useState("");
 	const [menuIdx, setMenuIdx] = useState<number | null>(null);
@@ -72,7 +74,7 @@ export function SearchMenuList<T>({
 						: Math.max((i ?? results.length) - 1, 0));
 				} else if (event.key === "Enter") {
 					const chosen = results[menuIdx ?? 0];
-					if (!disabled && chosen !== undefined) {
+					if (!disabled && chosen !== undefined && !isItemDisabled?.(chosen)) {
 						event.preventDefault();
 						event.stopPropagation();
 						onPick(chosen);
@@ -90,9 +92,9 @@ export function SearchMenuList<T>({
 					type="button"
 					data-testid={optionTestid(item)}
 					data-idx={i}
-					disabled={disabled}
+					disabled={disabled || isItemDisabled?.(item)}
 					onClick={() => onPick(item)}
-					className={`flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-muted ${
+					className={`flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent ${
 						i === menuIdx ? "bg-accent/40 ring-1 ring-inset ring-border" : ""
 					}${isSelected(item) && i !== menuIdx ? " bg-muted/60" : ""}`}
 				>{renderItem(item)}</button>
