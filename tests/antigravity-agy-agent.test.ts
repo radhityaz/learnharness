@@ -14,7 +14,7 @@ import { Type } from "typebox";
 
 import { AgyAgent } from "../src/agent/antigravity/agy-agent.ts";
 import type { AcpContentBlock, AcpPromptResult, AcpUpdate } from "../src/agent/antigravity/acp-client.ts";
-import { AGY_PROVIDER, deliveryStart, renderDelta } from "../src/agent/antigravity/delta.ts";
+import { AGY_DISMISSED_PROBLEM_TEXT, AGY_PROVIDER, deliveryStart, renderDelta } from "../src/agent/antigravity/delta.ts";
 import type { AgyToolCallHandler, AgyToolHost, AgyToolOutcome } from "../src/agent/antigravity/mcp-server.ts";
 import { AGY_FRAGMENT, AGY_QUESTION_POSED_TEXT, agyPromptParts, APP_PREFIX } from "../src/agent/antigravity/prompt.ts";
 import type { AgySessionSpec, AgyTurnHooks } from "../src/agent/antigravity/sessions.ts";
@@ -22,7 +22,7 @@ import { composeInstructions, createTeacherAgent } from "../src/agent/teacher-ag
 import { questionResult } from "../src/agent/tool-execute.ts";
 import { runPiTurn } from "../src/server/pi/ui-stream.ts";
 import type { AntigravityState } from "../src/core/contracts.ts";
-import { newHandoffMessage, newMessageId, newUserMessage, type LhMessage } from "../src/core/native-messages.ts";
+import { concludedByDismissalPair, newHandoffMessage, newMessageId, newProblemDismissedMarker, newUserMessage, type LhMessage } from "../src/core/native-messages.ts";
 
 const quiz: AgentTool<any> = {
 	name: "quiz",
@@ -277,6 +277,22 @@ test("the delta renderer: images pass through, UI-only markers drop, a lost wate
 	assert.equal(deliveryStart([image, reply, answer], "gone"), 2);
 	assert.equal(deliveryStart([image, reply, answer], null), 0);
 	assert.equal(deliveryStart([image, reply, answer], "r1"), 2);
+});
+
+test("the delta renderer: a dismissed problem is an app note; plugin answers read as the learner's answer", () => {
+	// The synthesized conclude pair: agy never made that call.
+	const pair = concludedByDismissalPair("agy_p1");
+	const next = newUserMessage("something easier");
+	assert.equal(textOf(renderDelta([newProblemDismissedMarker("agy_p1"), ...pair, next])), `${AGY_DISMISSED_PROBLEM_TEXT}\nsomething easier`);
+	// agy's own conclude result keeps the ordinary wording.
+	const own: LhMessage = { id: "c1", role: "toolResult", toolCallId: "agy_c1", toolName: "conclude", content: [{ type: "text", text: "ok" }], details: { outcome: "solved" }, isError: false, timestamp: 1 };
+	assert.equal(textOf(renderDelta([own])), `${APP_PREFIX} Result of your \`conclude\` call (agy_c1): ok`);
+	const answer: LhMessage = { id: "p1", role: "toolResult", toolCallId: "agy_q1", toolName: "flash_check", content: [{ type: "text", text: "{\"answer\":\"4\"}" }],
+		details: { kind: "plugin-question", answer: "4" } as never, isError: false, timestamp: 1 };
+	assert.equal(textOf(renderDelta([answer])), `${APP_PREFIX} The learner's answer to your \`flash_check\` call (agy_q1): {"answer":"4"}`);
+	const cancelled: LhMessage = { ...answer, id: "p2", content: [{ type: "text", text: "The learner dismissed this question without submitting an answer." }],
+		details: { kind: "plugin-question-cancelled", reason: "dismissed" } as never };
+	assert.match(textOf(renderDelta([cancelled])), /^\[LearnHarness\] Result of your `flash_check` call/);
 });
 
 test("the prompt split: shared segments in the append, the phase's own fragments and plugin text in the brief", () => {

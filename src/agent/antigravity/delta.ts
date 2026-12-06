@@ -1,7 +1,7 @@
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 
 import { QUESTION_TOOLS } from "../../core/pending.ts";
-import { toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
+import { PRACTICE_CONCLUDE_TOOL, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
 import type { AcpContentBlock } from "./acp-client.ts";
 import { AGY_PROVIDER } from "./constants.ts";
 import { APP_PREFIX } from "./prompt.ts";
@@ -53,8 +53,23 @@ function blocksOf(content: string | readonly (TextContent | ImageContent | { typ
 	return blocks;
 }
 
-function answerPrefix(toolName: string, toolCallId: string, isError: boolean): string {
-	const subject = (QUESTION_TOOLS as readonly string[]).includes(toolName)
+/** A practice problem the learner dismissed: the app records it as a
+ *  synthesized `conclude` pair (concludedByDismissalPair). agy never made
+ *  that call, so it hears an app note instead. */
+export const AGY_DISMISSED_PROBLEM_TEXT = `${APP_PREFIX} The learner dismissed the problem without solving it; it is concluded.`;
+
+function isDismissalConclude(message: LhMessage): boolean {
+	if (message.role !== "toolResult" || message.toolName !== PRACTICE_CONCLUDE_TOOL || !message.toolCallId.startsWith("call_conc_")) return false;
+	return (message.details as { outcome?: unknown } | undefined)?.outcome === "dismissed";
+}
+
+/** The learner's answer to a plugin question (not a cancellation). */
+function isPluginAnswer(message: LhMessage): boolean {
+	return message.role === "toolResult" && (message.details as { kind?: unknown } | undefined)?.kind === "plugin-question";
+}
+
+function answerPrefix(toolName: string, toolCallId: string, isError: boolean, answer = false): string {
+	const subject = answer || (QUESTION_TOOLS as readonly string[]).includes(toolName)
 		? `The learner's answer to your \`${toolName}\` call (${toolCallId})`
 		: `Result of your \`${toolName}\` call (${toolCallId})`;
 	return `${APP_PREFIX} ${subject}${isError ? " (error)" : ""}: `;
@@ -64,12 +79,14 @@ function answerPrefix(toolName: string, toolCallId: string, isError: boolean): s
 export function renderMessage(message: LhMessage): AcpContentBlock[] {
 	const role = (message as { role: string }).role;
 	if (role === "assistant" || role === "system") return [];
+	if (isDismissalConclude(message)) return [{ type: "text", text: AGY_DISMISSED_PROBLEM_TEXT }];
+	const answer = isPluginAnswer(message);
 	// The model-facing form: citation expansion, marker text, UI-only drops.
 	const wire = toLlmMessages([message]);
 	const blocks: AcpContentBlock[] = [];
 	for (const m of wire) {
 		if (m.role === "user") blocks.push(...blocksOf(m.content, role === "custom" ? `${APP_PREFIX} ` : ""));
-		else if (m.role === "toolResult") blocks.push(...blocksOf(m.content, answerPrefix(m.toolName, m.toolCallId, m.isError)));
+		else if (m.role === "toolResult") blocks.push(...blocksOf(m.content, answerPrefix(m.toolName, m.toolCallId, m.isError, answer)));
 	}
 	return blocks;
 }

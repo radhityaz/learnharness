@@ -3,7 +3,9 @@
  * agy runtime stands in for the CLI. Covers the first turn (phase brief,
  * saved session link, persisted reply, usage), a question answered in the
  * next turn (only the answer is sent), Retry (agy is asked, nothing is
- * replayed), the new-chat-only rule, and leaving Antigravity.
+ * replayed), the new-chat-only rule, leaving Antigravity, and a practice
+ * session (a posed problem ends the turn; a dismissal reaches agy as an
+ * app note).
  */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -25,7 +27,8 @@ writeFileSync(join(testData, "antigravity", "models.json"), JSON.stringify([{ id
 
 const { SETTINGS_FILE } = await import("../config.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
-const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
+const { createPracticeAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
+const { AGY_DISMISSED_PROBLEM_TEXT } = await import("../src/agent/antigravity/delta.ts");
 const { AGY_RETRY_NOTE, APP_PREFIX } = await import("../src/agent/antigravity/prompt.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { setAntigravityRuntime } = await import("../src/server/antigravity-runtime.ts");
@@ -116,12 +119,12 @@ function agyChat(): string {
 
 const factory: Parameters<typeof handleChatRequest>[1] = (options) => createTeacherAgent(undefined, options);
 
-async function post(chatId: string, input: object): Promise<Response> {
+async function post(chatId: string, input: object, build: Parameters<typeof handleChatRequest>[1] = factory): Promise<Response> {
 	const response = await handleChatRequest(new Request("http://test/api/chat", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ chatId, input }),
-	}), factory);
+	}), build);
 	if (response.status !== 200) return response;
 	const handle = runningTurn(chatId);
 	if (handle) await new Response(handle.subscribe()).text();
@@ -229,4 +232,46 @@ test("leaving Antigravity closes the agy session and drops the link", async (t) 
 	}), () => { throw new Error("stop after the leave step"); }).catch(() => undefined);
 	assert.deepEqual(run.closed, [chatId]);
 	assert.equal(chatStore.getChat(chatId)!.antigravity, undefined);
+});
+
+const POSE = {
+	statement: "Prove that every finite group of prime order is cyclic.",
+	mode: "recall",
+	target: ["group-order"],
+	modelSolution: "Let |G| = p. Any x ≠ e generates a subgroup whose order divides p…",
+} as const;
+
+test("practice: a posed problem ends the turn; a dismissal reaches agy as an app note, not a conclude result", async (t) => {
+	enableAntigravity(t);
+	const run = fakeRuntime(t, [
+		async ({ call, cancelled }) => {
+			await call("problem", POSE);
+			await cancelled;
+			return { stopReason: "cancelled" };
+		},
+		async ({ say }) => { say("Here is an easier one."); return { stopReason: "end_turn" }; },
+	]);
+	const chat = chatStore.createChat("Antigravity practice", "practice");
+	chatStore.saveSettings(chat.id, { model: { provider: "antigravity", id: "gemini-4-neon" } });
+	const practice: Parameters<typeof handleChatRequest>[1] = (options) => createPracticeAgent({ chatId: chat.id, chatStore }, options);
+	await post(chat.id, { type: "text", text: "practice group theory" }, practice);
+	assert.ok(run.sent[0]!.startsWith(`${APP_PREFIX} Current phase: Practice.`));
+	const posed = chatStore.getChat(chat.id)!.messages;
+	const call = posed.flatMap((m) => (m.role === "assistant" ? m.content : [])).find((block) => block.type === "toolCall");
+	assert.ok(call?.type === "toolCall" && call.name === "problem");
+	assert.ok(posed.some((m) => m.role === "toolResult" && m.toolCallId === call.id && !m.isError), "the pose ack persisted");
+
+	const dismissRoute = await import("../app/api/chats/[id]/dismiss/route.ts");
+	const dismissed = await dismissRoute.POST(new Request(`http://test/api/chats/${chat.id}/dismiss`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId: call.id } }),
+	}), { params: Promise.resolve({ id: chat.id }) });
+	assert.equal(dismissed.status, 200);
+
+	await post(chat.id, { type: "text", text: "something easier" }, practice);
+	assert.equal(run.sent.length, 2);
+	assert.equal(run.sent[1], `${AGY_DISMISSED_PROBLEM_TEXT}\nsomething easier`);
+	// The record still holds the synthesized pair for other providers.
+	assert.ok(chatStore.getChat(chat.id)!.messages.some((m) => m.role === "toolResult" && m.toolName === "conclude"));
 });
