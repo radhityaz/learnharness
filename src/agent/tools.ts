@@ -7,7 +7,7 @@ import {
 	explainInputBase,
 	explainInputObject,
 	explainInputProblems,
-	parseOptionsIfString,
+	healQuestionArguments,
 	probeQuizInputSchema,
 	quizInputObject,
 	quizInputProblems,
@@ -65,19 +65,12 @@ export type { ProbeDoneContext } from "./tools/probe.ts";
  *  BEFORE schema validation, so a double-encoded call lands instead of
  *  bouncing back as a validation error + wasted retry turn. NOTE: pi
  *  persists the tool call with its RAW arguments — the client coerces
- *  again in normalizeOptions (question-core), the same parseOptionsIfString.
+ *  again in normalizeOptions (question-core), the same healOptions (which
+ *  also lifts bare-string options to `{label}`, 2026-12-06).
  *  Anything unparseable passes through untouched: validation then reports
  *  honestly and the agent retries with a real error to learn from. */
-function prepareQuestionArguments<T extends object>(args: unknown): T {
-	if (args && typeof args === "object" && !Array.isArray(args)) {
-		const o = args as { options?: unknown };
-		if (typeof o.options === "string") {
-			const parsed = parseOptionsIfString(o.options);
-			if (parsed !== o.options) return { ...o, options: parsed } as T;
-		}
-		return o as T;
-	}
-	return args as T;
+export function prepareQuestionArguments<T extends object>(args: unknown): T {
+	return healQuestionArguments(args) as T;
 }
 
 const optionLetterDescription = "When single-select options are lettered, the result’s `optionOrder` maps each displayed letter to its one-based position in your original `options` array, and each selected answer includes its displayed `letter`.";

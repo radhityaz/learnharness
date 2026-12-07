@@ -11,6 +11,7 @@ import {
 	createProberTools,
 	createPrimerTools,
 	createTeacherTools,
+	prepareQuestionArguments,
 	type ProbeDoneContext,
 	type ProberToolContext,
 	type PrimerToolContext,
@@ -380,6 +381,7 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
 		label: "quiz",
 		description: "Ask the learner a graded question.",
 		parameters: quizInputObject,
+		prepareArguments: prepareQuestionArguments,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = quizInputProblems(input);

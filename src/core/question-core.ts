@@ -73,6 +73,28 @@ export function parseOptionsIfString<T>(options: string | T[] | undefined): unkn
 	return options;
 }
 
+/** Option-shape heal (owner-approved, 2026-12-06 — the agy probe
+ *  incident: Gemini sent `options` as bare strings, was rejected, then
+ *  "fixed" it as `{label: "A", text: "…"}` and the dock showed only
+ *  letters). parseOptionsIfString, then every bare-string element becomes
+ *  `{label: element}`. Shared by the server's prepareArguments and every
+ *  display seam (the persisted call keeps the raw arguments). Returns the
+ *  input untouched (same reference) when nothing needs healing. */
+export function healOptions<T>(options: string | T[] | undefined): unknown {
+	const parsed = parseOptionsIfString(options);
+	if (!Array.isArray(parsed) || !parsed.some((o) => typeof o === "string")) return parsed;
+	return parsed.map((o: unknown) => (typeof o === "string" ? { label: o } : o));
+}
+
+/** healOptions applied to a question tool's argument object (a no-op —
+ *  same reference — when `options` needs no heal). */
+export function healQuestionArguments<T>(args: T): T {
+	if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+	const o = args as { options?: unknown };
+	const healed = healOptions(o.options as never);
+	return healed === o.options ? args : ({ ...o, options: healed } as T);
+}
+
 // ─── cross-field authoring validation (tool-schema refinements) ──────────
 // Enforced at the tool-call boundary (see the superRefines below): an invalid
 // question NEVER reaches the learner — the SDK returns the validation error
@@ -86,10 +108,25 @@ export function parseOptionsIfString<T>(options: string | T[] | undefined): unkn
  *  resolved keys for the correctAnswer check. */
 function optionProblems(
 	options: Array<{ label: string; value?: string }>,
+	kind: "quiz" | "ask",
 ): { problems: string[]; keys: string[] } {
 	const problems: string[] = [];
 	const keys: string[] = [];
+	// Unknown option fields (owner-approved, 2026-12-06 — the agy probe
+	// incident): validation keeps extra keys, so `{label: "A", text: "…"}`
+	// passed and the dock showed only "A". Only the tool boundary sees
+	// them — the display parse's Value.Clean strips extras first, so old
+	// records still render.
+	const allowed = kind === "ask" ? ["label", "value", "description"] : ["label", "value"];
+	const shape = kind === "ask" ? "an ask option is {label, value?, description?}" : "a quiz option is {label, value?}";
 	options.forEach((option, i) => {
+		const extra = Object.keys(option).filter((key) => !allowed.includes(key));
+		if (extra.length > 0) {
+			problems.push(
+				`options[${i}] has field(s) ${extra.map((key) => `"${key}"`).join(", ")} that an option does not have — ` +
+					`${shape}: put the full answer text in label.`,
+			);
+		}
 		const label = option.label.trim();
 		if (label.length === 0) {
 			problems.push(`options[${i}].label is empty — every option needs a label.`);
@@ -106,7 +143,7 @@ function optionProblems(
 
 /** ask options: the shared sanity, nothing more (ask is not graded). */
 export function askOptionProblems(options: Array<{ label: string; value?: string }>): string[] {
-	return optionProblems(options).problems;
+	return optionProblems(options, "ask").problems;
 }
 
 /** The full quiz authoring contract: option sanity + correctAnswer must be
@@ -116,7 +153,7 @@ export function quizInputProblems(input: {
 	correctAnswer: string | string[];
 	multiSelect?: boolean;
 }): string[] {
-	const { problems, keys } = optionProblems(input.options);
+	const { problems, keys } = optionProblems(input.options, "quiz");
 
 	// Preserve exact option keys before trying copy-syntax cleanup — the
 	// same option-aware coercion runs at the display and grading seams.
@@ -568,10 +605,10 @@ export function normalizeOptions(options: RawOptions): QuizOption[] {
 
 function normalizeWithPositions(options: RawOptions): { option: QuizOption; position: number }[] {
 	const seen = new Set<string>();
-	// The persisted tool call can carry GLM's string-encoded options —
-	// parseOptionsIfString is the same coercion the server's
-	// prepareArguments runs pre-validation (see parseOptionsIfString).
-	const coerced = parseOptionsIfString(options);
+	// The persisted tool call can carry GLM's string-encoded options or
+	// bare-string elements — healOptions is the same coercion the server's
+	// prepareArguments runs pre-validation (see healOptions).
+	const coerced = healOptions(options);
 	const list = Array.isArray(coerced)
 		? (coerced as Array<{ label: string; value?: string; description?: string }>)
 		: [];
