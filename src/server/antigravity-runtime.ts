@@ -1,7 +1,8 @@
 import { PATHS } from "../../config.ts";
 import { getAgyBinary } from "../agent/antigravity/binary.ts";
 import { createAgyToolHost, type AgyToolHost } from "../agent/antigravity/mcp-server.ts";
-import { AgySessions } from "../agent/antigravity/sessions.ts";
+import { AgySessions, removeAgyChatDir, sweepAgyChatDirs } from "../agent/antigravity/sessions.ts";
+import { stores } from "./stores.ts";
 
 /**
  * The process-wide Antigravity runtime (design B, docs/antigravity.md):
@@ -15,8 +16,8 @@ export type AntigravityRuntime = {
 	sessions: Pick<AgySessions, "acquire" | "close" | "stop" | "stopAll">;
 	/** The chat's tool host, created on first use. */
 	hostFor(chatId: string): Promise<AgyToolHost>;
-	/** Ends the chat's agy session for good and frees its host (the chat
-	 *  left Antigravity or was deleted). */
+	/** Ends the chat's agy session for good, frees its host and deletes its
+	 *  gemini dir (the chat left Antigravity or was deleted). */
 	closeChat(chatId: string): Promise<void>;
 };
 
@@ -45,6 +46,7 @@ function createRuntime(): AntigravityRuntime {
 			const host = hosts.get(chatId);
 			hosts.delete(chatId);
 			if (host) await (await host).close();
+			await removeAgyChatDir(PATHS.data, chatId);
 		},
 	};
 }
@@ -55,6 +57,13 @@ const store = globalThis as typeof globalThis & { [RUNTIME_KEY]?: AntigravityRun
 /** The shared runtime (one per server process, across module instances). */
 export function antigravityRuntime(): AntigravityRuntime {
 	return (store[RUNTIME_KEY] ??= createRuntime());
+}
+
+/** Deletes the gemini dir of every chat that is gone or no longer on
+ *  Antigravity (leftovers from before chat deletion cleaned up, or from a
+ *  crash). Run once at server start, before any turn. */
+export async function sweepAntigravityLeftovers(dataDir: string = PATHS.data): Promise<string[]> {
+	return sweepAgyChatDirs(dataDir, (chatId) => Boolean(stores.chatStore.getChat(chatId)?.antigravity));
 }
 
 /** Test seam: install a scripted runtime (null restores the real one). */

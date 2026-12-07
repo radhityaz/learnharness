@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 
 import { externalCliEnv } from "../../core/auth-env.ts";
@@ -107,9 +107,40 @@ export function mcpConfigFor(endpoint: AgyMcpEndpoint): string {
 	}, null, 2);
 }
 
+const CHAT_ID = /^[A-Za-z0-9_-]+$/;
+
 export function chatDir(dataDir: string, chatId: string): string {
-	if (!/^[A-Za-z0-9_-]+$/.test(chatId)) throw new Error(`Invalid chat id for an Antigravity session: ${chatId}`);
+	if (!CHAT_ID.test(chatId)) throw new Error(`Invalid chat id for an Antigravity session: ${chatId}`);
 	return path.join(dataDir, "antigravity", chatId);
+}
+
+/** Deletes a chat's gemini dir (agy's own conversation store, logs and MCP
+ *  config). A missing dir is fine. The retries cover Windows, where an agy
+ *  process that was just killed can hold its sqlite files a moment longer. */
+export async function removeAgyChatDir(dataDir: string, chatId: string): Promise<void> {
+	await rm(chatDir(dataDir, chatId), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
+
+/** Deletes the gemini dir of every chat `keep` rejects (the chat is gone or
+ *  left Antigravity). Names starting with "_" (the model catalog cache) and
+ *  names that are not chat ids are left alone. Returns the removed ids. */
+export async function sweepAgyChatDirs(dataDir: string, keep: (chatId: string) => boolean): Promise<string[]> {
+	let names: string[];
+	try {
+		names = (await readdir(path.join(dataDir, "antigravity"), { withFileTypes: true }))
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => entry.name);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+	const removed: string[] = [];
+	for (const name of names) {
+		if (name.startsWith("_") || !CHAT_ID.test(name) || keep(name)) continue;
+		await removeAgyChatDir(dataDir, name);
+		removed.push(name);
+	}
+	return removed;
 }
 
 export class AgySessions {
