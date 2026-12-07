@@ -538,12 +538,18 @@ export interface CompactionSettings {
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 /** The Antigravity provider id. agy runs its own agent loop, so it only
- *  ever runs the main conversation (strong slot / chat picker). */
+ *  ever runs the main conversation: chats started in Antigravity mode
+ *  (`antigravity.newChat`) or switched to agy in the chat picker. No model
+ *  slot holds it. */
 export const ANTIGRAVITY_PROVIDER = "antigravity";
 
 /** The `antigravity` settings section (docs/antigravity.md). */
 export interface AntigravitySettings {
 	enabled?: boolean;
+	/** Antigravity mode: while the switch is on, new chats start on this agy
+	 *  model instead of the strong slot. Unset = the strong slot. The model
+	 *  is always antigravity. */
+	newChat?: RoleModelOverride;
 	/** Side questions in Antigravity chats; the model is never antigravity. */
 	sideQuestion?: RoleModelOverride;
 }
@@ -701,6 +707,8 @@ function sanitizeModels(raw: Record<string, unknown>): ModelsSettings {
 	const out: ModelsSettings = {};
 	for (const slot of MODEL_SLOTS) {
 		const cleaned: ModelSlot = sanitizeRoleOverride(raw[slot]) ?? {};
+		// No slot holds agy: it runs only through Antigravity mode.
+		if (cleaned.model?.provider === ANTIGRAVITY_PROVIDER) delete cleaned.model;
 		const value = raw[slot];
 		if (value && typeof value === "object" && !Array.isArray(value)) {
 			const retention = (value as Record<string, unknown>).cacheRetention;
@@ -978,6 +986,8 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
 			const a = raw as Record<string, unknown>;
 			if (typeof a.enabled === "boolean") section.enabled = a.enabled;
+			const newChat = sanitizeRoleOverride(a.newChat);
+			if (newChat?.model?.provider === ANTIGRAVITY_PROVIDER) section.newChat = newChat;
 			const side = sanitizeRoleOverride(a.sideQuestion);
 			if (side && side.model?.provider !== ANTIGRAVITY_PROVIDER) section.sideQuestion = side;
 		}

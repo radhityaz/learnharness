@@ -698,8 +698,8 @@ export function AgentSection({
 										menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 									>
 										<ModelMenuList
-											// Antigravity runs only the conversation (strong slot).
-											models={slot === "strong" ? catalog ?? undefined : catalog?.filter((m) => m.provider !== ANTIGRAVITY_PROVIDER)}
+											// No slot holds agy: it runs only through Antigravity mode.
+											models={catalog?.filter((m) => m.provider !== ANTIGRAVITY_PROVIDER)}
 											effectiveId={modelId}
 											effectiveProvider={provider}
 											vision={slot === "vision"}

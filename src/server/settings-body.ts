@@ -108,15 +108,16 @@ export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{
 	return { ok: true, settings: { enabled: raw.enabled } };
 }
 
-/** Antigravity runs only the conversation (strong slot / chat picker):
- *  agy is its own agent loop, never a model for another role. */
+/** Antigravity runs only the conversation (Antigravity mode / chat
+ *  picker): agy is its own agent loop, never a model slot or a role. */
 function agyRefused(override: RoleModelOverride, field: string): string | null {
 	return override.model?.provider === AGY_PROVIDER
-		? `${field} cannot use an Antigravity model: Antigravity only runs the main conversation (strong slot)`
+		? `${field} cannot use an Antigravity model: Antigravity models are picked for new chats in Antigravity mode`
 		: null;
 }
 
-/** antigravity: the app-wide opt-in plus the side-question model for
+/** antigravity: the app-wide opt-in (Antigravity mode), the agy model new
+ *  chats start on in that mode, and the side-question model for
  *  Antigravity chats. Catalog validity is checked by the route. */
 export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<AntigravitySettings> {
 	const raw = asRecord(body);
@@ -125,6 +126,12 @@ export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<
 	if (raw.enabled !== undefined) {
 		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 		settings.enabled = raw.enabled;
+	}
+	if (raw.newChat !== undefined) {
+		const parsed = parseRoleOverride(raw.newChat, "newChat");
+		if (!parsed.ok) return { ok: false, error: parsed.error };
+		if (parsed.override.model?.provider !== AGY_PROVIDER) return { ok: false, error: "newChat must be an Antigravity model" };
+		settings.newChat = parsed.override;
 	}
 	if (raw.sideQuestion !== undefined) {
 		const parsed = parseRoleOverride(raw.sideQuestion, "sideQuestion");
@@ -461,7 +468,7 @@ export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<Model
 		}
 		const parsed = parseRoleOverride(raw[key], key);
 		if (!parsed.ok) return { ok: false, error: parsed.error };
-		const refused = key === "strong" ? null : agyRefused(parsed.override, `slot "${key}"`);
+		const refused = agyRefused(parsed.override, `slot "${key}"`);
 		if (refused) return { ok: false, error: refused };
 		// BYOK (owner, 2026-09-22): a slot IS a model choice — no factory
 		// floor exists, so a thinkingLevel alone can never run; every slot

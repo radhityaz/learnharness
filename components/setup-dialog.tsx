@@ -40,7 +40,7 @@ import { useEffect, useRef, useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type React from "react";
-import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER } from "@/src/core";
+import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, ANTIGRAVITY_PROVIDER, CUSTOM_PROVIDER } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
@@ -471,7 +471,8 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 							const metadata = catalog?.models.find((m) => m.id === entry?.id && m.provider === entry.provider);
 							// Unavailable metadata cannot erase or clamp a saved preference.
 							const levelsForEntry = metadata?.supportedLevels ?? (entry ? Object.keys(THINKING_LABEL) : []);
-							const available = catalog?.models ?? (failed ? [] : undefined);
+							// No slot holds agy: it runs only through Antigravity mode.
+							const available = (catalog?.models ?? (failed ? [] : undefined))?.filter((m) => m.provider !== ANTIGRAVITY_PROVIDER);
 							const slotCatalog = slot === "vision"
 								? available?.filter((m) => m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id)
 								: available;

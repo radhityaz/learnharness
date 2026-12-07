@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ANTIGRAVITY_PROVIDER, type AntigravitySettings, type AntigravityStatus, type UserSettings } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, type AntigravitySettings, type AntigravityStatus, type ModelCatalogEntry, type RoleModelOverride, type UserSettings } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -21,10 +21,86 @@ export function antigravityStatusLabel(status: AntigravityStatus | null): string
 	return `Installed · ${status.models.length} model${status.models.length === 1 ? "" : "s"}`;
 }
 
+type AgyField = "newChat" | "sideQuestion";
+
+/** One model + thinking pick stored in the antigravity section. */
+function AgyModelRow({ field, title, hint, unsetLabel, clearLabel, models, value, saving, onSave }: {
+	field: AgyField;
+	title: string;
+	hint: string;
+	unsetLabel: string;
+	clearLabel: string;
+	models: ModelCatalogEntry[] | undefined;
+	value: RoleModelOverride | undefined;
+	saving: boolean;
+	onSave: (next: RoleModelOverride | undefined) => void;
+}) {
+	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
+	const anchorRef = useRef<HTMLSpanElement>(null);
+	const interactions = useInteractionLayers();
+	const { catalog } = useModelCatalog();
+	const testid = field === "newChat" ? "antigravity-new-chat" : "antigravity-side";
+
+	// Outside clicks inside the settings dialog close the open menu.
+	useEffect(() => {
+		if (open === null) return;
+		const onPointerDown = (e: PointerEvent) => {
+			if (!interactions.isElementEligible(document.querySelector<HTMLElement>(`[data-testid="${testid}-${open}-menu"]`))) return;
+			const target = e.target as Node;
+			if (anchorRef.current?.contains(target)) return;
+			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
+			if (target instanceof Element && target.closest('[role="dialog"]')) setOpen(null);
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		return () => document.removeEventListener("pointerdown", onPointerDown);
+	}, [open, interactions, testid]);
+
+	const chosen = value?.model ? catalog?.models?.find((m) => m.provider === value.model!.provider && m.id === value.model!.id) : undefined;
+	const levels = chosen?.supportedLevels ?? [];
+	const shownLevel = value?.thinkingLevel ?? (chosen ? defaultOrderLevel(levels) : undefined);
+
+	return <div className="flex items-center justify-between gap-4 py-1" data-testid={field === "newChat" ? "antigravity-new-chat-row" : "antigravity-side-question"}>
+		<span className="min-w-0">
+			<span className="block text-xs text-foreground">{title}</span>
+			<span className="block text-xs text-muted-foreground/70">{hint}</span>
+		</span>
+		<span ref={anchorRef} className="relative flex shrink-0 items-center gap-2">
+			<SettingsMenuTrigger value={value?.model ? prettyModel(value.model.id) : unsetLabel} aria-label={`${title} model`} aria-expanded={open === "model"}
+				data-testid={`${testid}-model`} onClick={() => setOpen(open === "model" ? null : "model")} className="min-w-20" />
+			<SettingsMenuTrigger value={value?.model ? shownLevel ?? "—" : "—"} aria-label={`${title} thinking`} aria-expanded={open === "thinking"}
+				data-testid={`${testid}-thinking`} unavailable={!value?.model}
+				onClick={() => { if (value?.model) setOpen(open === "thinking" ? null : "thinking"); }} className="w-20" />
+			{value?.model && <Button type="button" size="xs" variant="ghost" className="cursor-pointer" disabled={saving}
+				onClick={() => onSave(undefined)} data-testid={`${testid}-clear`}>{clearLabel}</Button>}
+			{open === "model" && <MenuShell preferredSide="down" anchorTestid={`${testid}-model`} testid={`${testid}-model-menu`}
+				onClose={() => { setOpen(null); return "closed"; }}
+				menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl">
+				<ModelMenuList models={models} effectiveId={value?.model?.id} effectiveProvider={value?.model?.provider}
+					onPick={(entry) => {
+						setOpen(null);
+						onSave({ model: { provider: entry.provider, id: entry.id }, thinkingLevel: populateLevel(value?.thinkingLevel, entry.supportedLevels) });
+					}}
+					footer={models && models.length === 0 ? "No models available" : title} />
+			</MenuShell>}
+			{open === "thinking" && value?.model && <MenuShell preferredSide="down" anchorTestid={`${testid}-thinking`} testid={`${testid}-thinking-menu`}
+				onClose={() => { setOpen(null); return "closed"; }}
+				menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl">
+				<ThinkingMenuList levels={levels.map(String)} effectiveLevel={shownLevel}
+					onPick={(level) => {
+						setOpen(null);
+						onSave({ ...value, thinkingLevel: level as NonNullable<RoleModelOverride["thinkingLevel"]> });
+					}} />
+			</MenuShell>}
+		</span>
+	</div>;
+}
+
 /**
- * Antigravity (design B, docs/antigravity.md): the app-wide switch, agy's
- * installation and cached model list, and the side-question model for
- * Antigravity chats (agy can't answer side questions; unset = cheap slot).
+ * Antigravity (design B, docs/antigravity.md): the app-wide switch
+ * (Antigravity mode), agy's installation and cached model list, the agy
+ * model new chats start on in that mode (unset = Strong), and the
+ * side-question model for Antigravity chats (agy can't answer side
+ * questions; unset = cheap slot).
  */
 export function AntigravitySettingsGroup() {
 	const [section, setSection] = useState<AntigravitySettings>({});
@@ -33,10 +109,7 @@ export function AntigravitySettingsGroup() {
 	const [error, setError] = useState<string | null>(null);
 	const [status, setStatus] = useState<AntigravityStatus | null>(null);
 	const [busy, setBusy] = useState<"checking" | "refreshing" | null>(null);
-	const [openMenu, setOpenMenu] = useState<"model" | "thinking" | null>(null);
-	const anchorRef = useRef<HTMLSpanElement>(null);
-	const statusRequest = useRef<AbortController | null>(null);
-	const interactions = useInteractionLayers();
+	const statusRequest = useRef<{ controller: AbortController; method: "GET" | "POST" } | null>(null);
 	const { catalog } = useModelCatalog();
 	const enabled = section.enabled === true;
 
@@ -75,9 +148,12 @@ export function AntigravitySettingsGroup() {
 	};
 
 	const call = useCallback(async (method: "GET" | "POST") => {
-		statusRequest.current?.abort();
+		// A status read never cancels a running refresh: the refresh answers
+		// with the status itself.
+		if (method === "GET" && statusRequest.current?.method === "POST") return;
+		statusRequest.current?.controller.abort();
 		const controller = new AbortController();
-		statusRequest.current = controller;
+		statusRequest.current = { controller, method };
 		setBusy(method === "GET" ? "checking" : "refreshing");
 		if (method === "POST") setError(null);
 		try {
@@ -95,13 +171,15 @@ export function AntigravitySettingsGroup() {
 		} catch {
 			if (!controller.signal.aborted) setStatus(null);
 		} finally {
-			if (!controller.signal.aborted) setBusy(null);
+			if (!controller.signal.aborted) {
+				setBusy(null);
+				statusRequest.current = null;
+			}
 		}
 	}, []);
 	useEffect(() => {
 		if (enabled) void call("GET");
-		else { statusRequest.current?.abort(); setStatus(null); setBusy(null); }
-		return () => statusRequest.current?.abort();
+		else { statusRequest.current?.controller.abort(); statusRequest.current = null; setStatus(null); setBusy(null); }
 	}, [enabled, call]);
 
 	const toggle = async (next: boolean) => {
@@ -110,25 +188,8 @@ export function AntigravitySettingsGroup() {
 		if (ok && next) void call("POST");
 	};
 
-	// Outside clicks inside the settings dialog close the open menu.
-	useEffect(() => {
-		if (openMenu === null) return;
-		const onPointerDown = (e: PointerEvent) => {
-			if (!interactions.isElementEligible(document.querySelector<HTMLElement>(`[data-testid="antigravity-side-${openMenu}-menu"]`))) return;
-			const target = e.target as Node;
-			if (anchorRef.current?.contains(target)) return;
-			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
-			if (target instanceof Element && target.closest('[role="dialog"]')) setOpenMenu(null);
-		};
-		document.addEventListener("pointerdown", onPointerDown);
-		return () => document.removeEventListener("pointerdown", onPointerDown);
-	}, [openMenu, interactions]);
-
-	const side = section.sideQuestion;
-	const sideModels = catalog?.models?.filter((m) => m.provider !== ANTIGRAVITY_PROVIDER);
-	const chosen = side?.model ? catalog?.models?.find((m) => m.provider === side.model!.provider && m.id === side.model!.id) : undefined;
-	const levels = chosen?.supportedLevels ?? [];
-	const shownLevel = side?.thinkingLevel ?? (chosen ? defaultOrderLevel(levels) : undefined);
+	const agyModels = catalog?.models?.filter((m) => m.provider === ANTIGRAVITY_PROVIDER);
+	const otherModels = catalog?.models?.filter((m) => m.provider !== ANTIGRAVITY_PROVIDER);
 
 	return <div className="space-y-2" data-testid="antigravity-settings">
 		<div className="flex items-center gap-3">
@@ -144,41 +205,13 @@ export function AntigravitySettingsGroup() {
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed"
 					disabled={busy !== null || status?.installed === false} onClick={() => void call("POST")} data-testid="antigravity-refresh">Refresh models</Button>
 			</div>
-			<div className="flex items-center justify-between gap-4 py-1" data-testid="antigravity-side-question">
-				<span className="min-w-0">
-					<span className="block text-xs text-foreground">Side questions in Antigravity chats</span>
-					<span className="block text-xs text-muted-foreground/70">Antigravity can&apos;t answer side questions. Unset uses the Cheap model.</span>
-				</span>
-				<span ref={anchorRef} className="relative flex shrink-0 items-center gap-2">
-					<SettingsMenuTrigger value={side?.model ? prettyModel(side.model.id) : "Cheap model"} aria-label="Side question model" aria-expanded={openMenu === "model"}
-						data-testid="antigravity-side-model" onClick={() => setOpenMenu(openMenu === "model" ? null : "model")} className="min-w-20" />
-					<SettingsMenuTrigger value={side?.model ? shownLevel ?? "—" : "—"} aria-label="Side question thinking" aria-expanded={openMenu === "thinking"}
-						data-testid="antigravity-side-thinking" unavailable={!side?.model}
-						onClick={() => { if (side?.model) setOpenMenu(openMenu === "thinking" ? null : "thinking"); }} className="w-20" />
-					{side?.model && <Button type="button" size="xs" variant="ghost" className="cursor-pointer" disabled={saving}
-						onClick={() => void save({ ...section, sideQuestion: undefined })} data-testid="antigravity-side-clear">Use Cheap</Button>}
-					{openMenu === "model" && <MenuShell preferredSide="down" anchorTestid="antigravity-side-model" testid="antigravity-side-model-menu"
-						onClose={() => { setOpenMenu(null); return "closed"; }}
-						menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl">
-						<ModelMenuList models={sideModels} effectiveId={side?.model?.id} effectiveProvider={side?.model?.provider}
-							onPick={(entry) => {
-								setOpenMenu(null);
-								void save({ ...section, sideQuestion: { model: { provider: entry.provider, id: entry.id }, thinkingLevel: populateLevel(side?.thinkingLevel, entry.supportedLevels) } });
-							}}
-							footer={sideModels && sideModels.length === 0 ? "No models — add a provider key in Keys" : "Answers side questions in Antigravity chats"} />
-					</MenuShell>}
-					{openMenu === "thinking" && side?.model && <MenuShell preferredSide="down" anchorTestid="antigravity-side-thinking" testid="antigravity-side-thinking-menu"
-						onClose={() => { setOpenMenu(null); return "closed"; }}
-						menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl">
-						<ThinkingMenuList levels={levels.map(String)} effectiveLevel={shownLevel}
-							onPick={(level) => {
-								setOpenMenu(null);
-								void save({ ...section, sideQuestion: { ...side, thinkingLevel: level as NonNullable<typeof side.thinkingLevel> } });
-							}} />
-					</MenuShell>}
-				</span>
-			</div>
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install Antigravity and sign in to it once in your terminal, then pick an Antigravity model as the Strong model or in a new chat.</strong> Antigravity runs its own agent with LearnHarness&apos;s tools; it can only be picked at the start of a chat.</p>
+			<AgyModelRow field="newChat" title="New chats" hint="While Antigravity is on, new chats start on this model. Unset uses the Strong model."
+				unsetLabel="Strong model" clearLabel="Use Strong" models={agyModels} value={section.newChat} saving={saving}
+				onSave={(next) => void save({ ...section, newChat: next })} />
+			<AgyModelRow field="sideQuestion" title="Side questions in Antigravity chats" hint="Antigravity can't answer side questions. Unset uses the Cheap model."
+				unsetLabel="Cheap model" clearLabel="Use Cheap" models={otherModels} value={section.sideQuestion} saving={saving}
+				onSave={(next) => void save({ ...section, sideQuestion: next })} />
+			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install Antigravity and sign in to it once in your terminal, then pick the model new chats start on.</strong> Antigravity runs its own agent with LearnHarness&apos;s tools; a chat can only move to it before another model has answered. Turning Antigravity off returns new chats to the Strong model.</p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Checks installation only—not sign-in, model access, or quota. Your Antigravity account controls usage.</p>
 		</>}
 	</div>;

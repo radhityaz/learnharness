@@ -69,3 +69,4 @@ export * from "./custom-provider.ts";
 // Course materials (materi index): status for Settings and the new-session screen.
 export { materiStatus, type MateriStatus, type MateriCourseStatus } from "./materi-status.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
+export { newChatModel } from "./antigravity-config.ts";

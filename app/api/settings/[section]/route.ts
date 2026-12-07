@@ -88,21 +88,24 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 		}
 	}
-	// Antigravity: a new/replaced side-question model passes the catalog
-	// gate; an unchanged saved one may outlive its provider's connection
-	// (same rule as the slots), so the switch stays usable.
+	// Antigravity: a new/replaced model (new chats, side questions) passes
+	// the catalog gate; an unchanged saved one may outlive its provider's
+	// connection (same rule as the slots), so the switch stays usable.
 	let antigravityOut: AntigravitySettings | undefined;
 	if (section === "antigravity") {
-		const agy = parsed.settings as AntigravitySettings;
-		const side = agy.sideQuestion;
-		const previous = record.antigravity?.sideQuestion?.model;
-		if (side?.model && !(previous && previous.provider === side.model.provider && previous.id === side.model.id)) {
-			const verdict = validateChatSettings({ model: side.model });
-			if (!verdict.ok) {
-				return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
+		let agy = parsed.settings as AntigravitySettings;
+		for (const field of ["newChat", "sideQuestion"] as const) {
+			const pick = agy[field];
+			const previous = record.antigravity?.[field]?.model;
+			if (pick?.model && !(previous && previous.provider === pick.model.provider && previous.id === pick.model.id)) {
+				const verdict = validateChatSettings({ model: pick.model });
+				if (!verdict.ok) {
+					return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
+				}
 			}
+			if (pick) agy = { ...agy, [field]: clampChatLevel(pick, null) };
 		}
-		antigravityOut = side ? { ...agy, sideQuestion: clampChatLevel(side, null) } : agy;
+		antigravityOut = agy;
 	}
 	// A newly selected theme must exist. A saved theme whose file vanished
 	// already renders as Default: heal that unchanged reference on write,

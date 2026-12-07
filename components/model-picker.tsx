@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ANTIGRAVITY_NEW_CHAT_ONLY, ANTIGRAVITY_PROVIDER, antigravityLocked, type AntigravityState, type ChatSettings, type LhMessage, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type UserSettings } from "@/src/core";
+import { ANTIGRAVITY_NEW_CHAT_ONLY, ANTIGRAVITY_PROVIDER, antigravityLocked, type AntigravitySettings, type AntigravityState, type ChatSettings, type LhMessage, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -39,10 +39,16 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * the settings Agent section and the SetupDialog write): picking there IS
  * changing the new-session default. Unpicked reads "—" (the
  * no-factory-fallback language: the UI never presents a default model).
+ *
+ * ANTIGRAVITY MODE (owner, 2026-12-06): while the switch is on and agy is
+ * installed (its models are in the catalog), the draft pills bind
+ * `antigravity.newChat` instead (agy models only; unset shows Strong,
+ * which new chats still use). Off: Strong, without agy models.
  */
 export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
 	const { catalog, refresh } = useModelCatalog();
 	const [models, setModels] = useState<ModelsSettings | undefined>();
+	const [agy, setAgy] = useState<AntigravitySettings | undefined>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings; agyLocked?: boolean }>();
@@ -71,8 +77,11 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				});
 		}
 		fetch("/api/settings")
-			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
-			.then((body) => setModels(body.settings?.models ?? undefined))
+			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings; antigravity?: AntigravitySettings } | null }>)
+			.then((body) => {
+				setModels(body.settings?.models ?? undefined);
+				setAgy(body.settings?.antigravity ?? undefined);
+			})
 			.catch(() => {
 				/* the record fetch failing leaves the control read-only
 				   ("—" triggers, closed menus) — same posture as a
@@ -85,7 +94,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	}, [readRecord]);
 
 	useSettingsSaved((section) => {
-		if (section === "models") readRecord();
+		if (section === "models" || section === "antigravity") readRecord();
 	});
 
 	// A chat that another provider has answered can't move to Antigravity;
@@ -104,12 +113,17 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// this session's identity (including to the Send guard). Draft mode is
 	// the strong slot itself.
 	const strong = models?.strong;
+	// Mode = the switch, unless a loaded catalog shows agy isn't installed
+	// (a catalog reload must not flip the pills back to Strong).
+	const agyMode = !chatId && agy?.enabled === true && !(catalog && !catalog.models.some((m) => m.provider === ANTIGRAVITY_PROVIDER));
 	const override: ChatSettings | undefined = chatId
 		? session ? {
 				model: session.settings?.model ?? strong?.model,
 				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
 			} : undefined
-		: strong;
+		: agyMode && agy?.newChat?.model ? agy.newChat : strong;
+	// Draft menus: agy models only in Antigravity mode, never for Strong.
+	const menuModels = chatId ? catalog?.models : catalog?.models.filter((m) => (m.provider === ANTIGRAVITY_PROVIDER) === agyMode);
 	const effectiveId = override?.model?.id;
 	const effectiveProvider = override?.model?.provider;
 	useEffect(() => {
@@ -189,6 +203,33 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// truth (a pick riding an unsupported level lands CLAMPED — the pill
 	// shows the stored value). No notifySettingsSaved: the write touches
 	// one session's record, not the slots — no other surface reads it.
+	// Antigravity mode's write seam: the whole section (replace-whole), with
+	// the new-chat model swapped in.
+	const saveAgy = useCallback(
+		async (newChat: ChatSettings) => {
+			setError(null);
+			try {
+				const res = await fetch("/api/settings/antigravity", {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ ...agy, newChat }),
+				});
+				if (!res.ok) {
+					const body = (await res.json().catch(() => ({}))) as { error?: string };
+					setError(body.error ?? `settings rejected (${res.status})`);
+					return;
+				}
+				const stored = ((await res.json().catch(() => null)) as { settings?: UserSettings } | null)?.settings?.antigravity;
+				setAgy(stored ?? { ...agy, newChat });
+				setOpen(null);
+				notifySettingsSaved("antigravity");
+			} catch {
+				setError("Could not reach the server — try again.");
+			}
+		},
+		[agy],
+	);
+
 	const saveChat = useCallback(
 		async (next: ChatSettings) => {
 			setError(null);
@@ -221,12 +262,14 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		(provider: string, id: string, level: ThinkingLevel | undefined) => {
 			if (chatId) {
 				void saveChat({ model: { provider, id }, thinkingLevel: level });
+			} else if (provider === ANTIGRAVITY_PROVIDER) {
+				void saveAgy({ model: { provider, id }, thinkingLevel: level });
 			} else {
 				// composeSlotModel's empty-string convention: no level = unset.
 				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
 			}
 		},
-		[chatId, models, save, saveChat],
+		[chatId, models, save, saveAgy, saveChat],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
@@ -325,7 +368,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				>
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
 					<ModelMenuList
-						models={catalog?.models}
+						models={menuModels}
 						effectiveId={effectiveId}
 						effectiveProvider={effectiveProvider}
 						unavailable={unavailable}
@@ -335,7 +378,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 								? "No models — add a provider key in Keys"
 								: chatId
 									? "This session's model"
-									: "Strong tier — the default for new sessions"
+									: agyMode
+										? "Antigravity — the default for new sessions"
+										: "Strong tier — the default for new sessions"
 						}
 					/>
 				</MenuShell>
