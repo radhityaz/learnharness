@@ -247,6 +247,25 @@ test("a steer during a prompt cuts it and sends again with the steer", async () 
 	assert.ok(messages[1]!.role === "assistant" && messages[1]!.stopReason === "stop");
 });
 
+test("a question posed while a steer's cut is landing still ends the turn; the steer waits", async () => {
+	const steer = newUserMessage("use a spam example");
+	let h!: ReturnType<typeof harness>;
+	h = harness({
+		messages: [newUserMessage("teach me")],
+		scripts: [async ({ call, cancelled }) => {
+			h.agent.steer(steer);
+			await call("quiz", { question: "What is recall?", answer: "TP / (TP + FN)" });
+			await cancelled;
+			return { stopReason: "cancelled" };
+		}],
+	});
+	await h.agent.continue();
+	assert.equal(h.sent.length, 1, "no second prompt buries the question");
+	const messages = stored(h.agent.state.messages);
+	assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "toolResult"]);
+	assert.ok(!messages.some((m) => m.id === steer.id), "the steer rides the next run");
+});
+
 test("abort cancels agy and marks the partial reply aborted", async () => {
 	let h!: ReturnType<typeof harness>;
 	h = harness({

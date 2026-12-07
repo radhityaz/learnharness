@@ -259,7 +259,10 @@ export class AgyAgent {
 			this.finishPrompt(result, signal.aborted);
 			// agy has seen its own output and every tool result it got.
 			this.save({ ...agy(), deliveredThrough: lastPersistedId(this.record()) ?? agy().deliveredThrough });
-			if (!this.cutForSteer || signal.aborted) return;
+			// A question posed before the steer's cut landed still ends the
+			// turn: the steer waits for the next run, as in a pi turn (the
+			// 2026-12-07 E2E race buried a quiz under the steer's reply).
+			if (!this.cutForSteer || signal.aborted || this.questionPosed) return;
 			this.drainSteering();
 		}
 	}
