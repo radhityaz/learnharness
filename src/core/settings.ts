@@ -537,12 +537,33 @@ export interface CompactionSettings {
 
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
+/** The Antigravity provider id. agy runs its own agent loop, so it only
+ *  ever runs the main conversation: chats started in Antigravity mode
+ *  (`antigravity.newChat`) or switched to agy in the chat picker. No model
+ *  slot holds it. */
+export const ANTIGRAVITY_PROVIDER = "antigravity";
+
+/** The `antigravity` settings section (docs/antigravity.md). */
+export interface AntigravitySettings {
+	enabled?: boolean;
+	/** Antigravity mode: while the switch is on, new chats start on this agy
+	 *  model instead of the strong slot. Unset = the strong slot. The model
+	 *  is always antigravity. */
+	newChat?: RoleModelOverride;
+	/** Side questions in Antigravity chats; the model is never antigravity. */
+	sideQuestion?: RoleModelOverride;
+}
+
 export interface UserSettings {
 	version: number;
 	general?: GeneralSettings;
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
+	/** Antigravity (agy): the app-wide opt-in (absent/invalid is off) and
+	 *  the side-question model for Antigravity chats (agy can't answer
+	 *  side questions; absent falls back to the cheap slot). */
+	antigravity?: AntigravitySettings;
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -686,6 +707,8 @@ function sanitizeModels(raw: Record<string, unknown>): ModelsSettings {
 	const out: ModelsSettings = {};
 	for (const slot of MODEL_SLOTS) {
 		const cleaned: ModelSlot = sanitizeRoleOverride(raw[slot]) ?? {};
+		// No slot holds agy: it runs only through Antigravity mode.
+		if (cleaned.model?.provider === ANTIGRAVITY_PROVIDER) delete cleaned.model;
 		const value = raw[slot];
 		if (value && typeof value === "object" && !Array.isArray(value)) {
 			const retention = (value as Record<string, unknown>).cacheRetention;
@@ -956,6 +979,19 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.antigravity !== undefined) {
+		const raw = r.antigravity;
+		const section: AntigravitySettings = {};
+		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+			const a = raw as Record<string, unknown>;
+			if (typeof a.enabled === "boolean") section.enabled = a.enabled;
+			const newChat = sanitizeRoleOverride(a.newChat);
+			if (newChat?.model?.provider === ANTIGRAVITY_PROVIDER) section.newChat = newChat;
+			const side = sanitizeRoleOverride(a.sideQuestion);
+			if (side && side.model?.provider !== ANTIGRAVITY_PROVIDER) section.sideQuestion = side;
+		}
+		out.antigravity = section;
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

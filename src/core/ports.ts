@@ -15,6 +15,7 @@ import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
 	ChatRecord,
 	ImageSnapshot,
+	AntigravityState,
 	ChatSettings,
 	ChatSummary,
 	GraphChain,
@@ -78,6 +79,9 @@ export interface ChatStore {
 	/** Persist the per-chat model/thinking settings (the model control).
 	 *  Replace-whole: the picker sends the complete settings object. */
 	saveSettings(id: string, settings: ChatSettings): void;
+	/** Persist (or, with null, drop) an Antigravity chat's agy session link.
+	 *  Not conversation activity — updatedAt stays put, like saveSettings. */
+	saveAntigravityState(id: string, state: AntigravityState | null): void;
 	/** Rename a session (the header's click-to-edit title, 2026-09-17).
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
 	 * stays put, so sidebar order never churns on a rename. */

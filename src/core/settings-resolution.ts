@@ -27,6 +27,7 @@ import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import type { SearchEngineId } from "./search.ts";
 import {
+	ANTIGRAVITY_PROVIDER,
 	BACKGROUND_MODEL_ROLES,
 	DISCLOSURE_KINDS,
 	FACTORY_SETTINGS,
@@ -136,6 +137,16 @@ export function resolveConversationSpec(
  *  optional agent.models.sideQuestion override (field by field). */
 export function resolveSideQuestionSpec(chat: ChatSettings | undefined, record: UserSettings | null): EffectiveModelSpec | null {
 	const conversation = resolveConversationSpec(chat, resolveSlot(record?.models?.strong));
+	// Antigravity chats: agy is its own agent loop, never a side-question
+	// model. Their own setting (antigravity.sideQuestion) answers, else the
+	// cheap slot; agent.models.sideQuestion does not apply here.
+	if (conversation?.provider === ANTIGRAVITY_PROVIDER) {
+		const own = record?.antigravity?.sideQuestion;
+		if (own?.model) return { provider: own.model.provider, id: own.model.id, thinkingLevel: own.thinkingLevel };
+		const cheap = resolveSlot(record?.models?.cheap);
+		if (!cheap) return null;
+		return { provider: cheap.provider, id: cheap.id, thinkingLevel: own?.thinkingLevel ?? cheap.thinkingLevel };
+	}
 	const override = record?.agent?.models?.sideQuestion;
 	const model = override?.model ?? (conversation ? { provider: conversation.provider, id: conversation.id } : undefined);
 	if (!model) return null;

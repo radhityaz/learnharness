@@ -6,7 +6,7 @@ import {
 	stores,
 	validateChatSettings,
 } from "@/src/server";
-import type { ChatSettings } from "@/src/core";
+import { ANTIGRAVITY_NEW_CHAT_ONLY, ANTIGRAVITY_PROVIDER, antigravityLocked, type ChatSettings } from "@/src/core";
 
 /**
  * The per-chat model control (model-control wave): replace-whole settings —
@@ -26,11 +26,18 @@ import type { ChatSettings } from "@/src/core";
  */
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
-	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
+	const chat = getChat(id);
+	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 
 	const body = await req.json().catch(() => null);
 	const parsed = parseSettingsBody(body);
 	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+
+	// Antigravity never takes over a chat another provider has answered
+	// (design B: no history replay into agy); the turn gate refuses it too.
+	if (parsed.settings.model?.provider === ANTIGRAVITY_PROVIDER && antigravityLocked(chat)) {
+		return Response.json({ code: "antigravity-new-chat-only", error: ANTIGRAVITY_NEW_CHAT_ONLY }, { status: 400 });
+	}
 
 	const verdict = validateChatSettings(parsed.settings);
 	if (!verdict.ok) {

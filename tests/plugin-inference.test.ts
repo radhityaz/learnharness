@@ -7,7 +7,7 @@ import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, ty
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import { createPluginInference, type PluginInferenceDeps } from "../src/server/plugin-inference.ts";
+import { ANTIGRAVITY_PLUGIN_REFUSAL, createPluginInference, type PluginInferenceDeps } from "../src/server/plugin-inference.ts";
 import { createPluginAgentService } from "../src/agent/plugin-agents.ts";
 import { createPluginAgentRecordStore } from "../src/store/plugin-agent-records.ts";
 import { runSubagent } from "../src/agent/subagents/pi-run.ts";
@@ -87,6 +87,25 @@ test("catalog is the host's client-safe last-known projection, with defaults, sl
 	assert.equal((await f.adapter.inference.catalog()).models.length, 1);
 	assert.equal(f.calls.length, 0);
 	assert.deepEqual(readdirSync(f.directory), []);
+});
+
+test("Antigravity is invisible to plugins and refused before any engine is built (design B)", async (t) => {
+	const agy = { provider: "antigravity", id: "gemini-4-neon" } as const;
+	const f = fixture(t, { model: agy });
+	// The host's listing holds agy everywhere a pin can sit, plus one ordinary model.
+	f.catalog.models.push({ ...f.catalog.models[0]!, provider: "fixture", id: "other" });
+	f.catalog.providers.push({ id: "fixture", envVar: "FIXTURE_KEY", keyPresent: true });
+	f.catalog.rolePins.sideQuestion = { model: agy };
+	const seen = await f.adapter.inference.catalog();
+	assert.deepEqual(seen.models.map((m) => `${m.provider}/${m.id}`), ["fixture/other"]);
+	assert.deepEqual(seen.providers.map((p) => p.id), ["fixture"]);
+	assert.equal(seen.defaults, null);
+	assert.equal(seen.slots.strong, null);
+	assert.equal(seen.rolePins.researcher, null);
+	assert.equal(seen.rolePins.sideQuestion, null);
+	await assert.rejects(f.adapter.engineFor(agy, "background"), { message: ANTIGRAVITY_PLUGIN_REFUSAL });
+	await assert.rejects(f.adapter.inference.complete(request(agy)), /can't be used by plugins/);
+	assert.equal(f.calls.length, 0);
 });
 
 test("complete preserves native tool calls/signatures and appends per-model plugin-local usage only", async (t) => {

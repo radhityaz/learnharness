@@ -212,6 +212,15 @@ describe("normalizeOptions", () => {
 		assert.deepEqual(normalizeOptions("not json"), []);
 	});
 
+	it("lifts bare-string options to labels (the agy probe incident, 2026-12-06)", () => {
+		const expected = [
+			{ label: "Slope", value: "Slope", description: undefined },
+			{ label: "Value", value: "Value", description: undefined },
+		];
+		assert.deepEqual(normalizeOptions(["Slope", "Value"] as never), expected);
+		assert.deepEqual(normalizeOptions(JSON.stringify(["Slope", "Value"])), expected);
+	});
+
 it("quiz options carry NO description field; ask keeps it (owner nuke, 2026-09-26)", () => {
 	// The model used quiz option descriptions to telegraph correctness
 	// ("that's not the gradient") in every quiz of the gradient-descent

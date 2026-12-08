@@ -74,6 +74,17 @@ describe("parseQuizInput", () => {
 		assert.ok(parseQuizInput(PROBER_QUIZ));
 	});
 
+	it("a recorded call with bare-string options renders healed, like the boundary heal (2026-12-06)", () => {
+		const raw = { question: "q", options: ["Precision rises", "Recall rises"], explanation: "e", correctAnswer: "Precision rises" };
+		assert.deepEqual(parseQuizInput(raw)?.options, [{ label: "Precision rises" }, { label: "Recall rises" }]);
+		assert.deepEqual(parseAskInput({ question: "q", options: ["x", "y"] })?.options, [{ label: "x" }, { label: "y" }]);
+	});
+
+	it("an old record whose options carry an unknown field still renders (Value.Clean strips it first)", () => {
+		const lettered = { question: "q", options: [{ label: "A", text: "t1" }, { label: "B", text: "t2" }], explanation: "e", correctAnswer: "A" };
+		assert.deepEqual(parseQuizInput(lettered)?.options, [{ label: "A" }, { label: "B" }]);
+	});
+
 	it("boundary parity: the 2026-09-26 string-options shape heals on read (universal-heal mirror, 2026-10-09)", () => {
 		// The boundary now heals a JSON-encoded options string at EVERY
 		// registry (healToolRecord, owner 2026-10-09 — the bare-quiz sets

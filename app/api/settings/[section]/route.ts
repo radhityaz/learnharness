@@ -5,7 +5,7 @@
  * discipline, same as the per-chat and defaults routes); sections are
  * independent, so partial writes can never clobber each other.
  *
- *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation
+ *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation | claudeCode | antigravity
  *   Body: the complete desired section object. Parse + validate strictly
  *   (server/settings-body.ts): a bad shape/type is a 400 carrying the
  *   supported list where one exists. The chat and models sections
@@ -30,7 +30,7 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings } from "@/src/core";
+import { isBuiltinThemeId, type AgentSettings, type AntigravitySettings, type AppearanceSettings, type ChatSettings, type ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -88,6 +88,25 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 		}
 	}
+	// Antigravity: a new/replaced model (new chats, side questions) passes
+	// the catalog gate; an unchanged saved one may outlive its provider's
+	// connection (same rule as the slots), so the switch stays usable.
+	let antigravityOut: AntigravitySettings | undefined;
+	if (section === "antigravity") {
+		let agy = parsed.settings as AntigravitySettings;
+		for (const field of ["newChat", "sideQuestion"] as const) {
+			const pick = agy[field];
+			const previous = record.antigravity?.[field]?.model;
+			if (pick?.model && !(previous && previous.provider === pick.model.provider && previous.id === pick.model.id)) {
+				const verdict = validateChatSettings({ model: pick.model });
+				if (!verdict.ok) {
+					return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
+				}
+			}
+			if (pick) agy = { ...agy, [field]: clampChatLevel(pick, null) };
+		}
+		antigravityOut = agy;
+	}
 	// A newly selected theme must exist. A saved theme whose file vanished
 	// already renders as Default: heal that unchanged reference on write,
 	// rather than trapping unrelated font/size/ligature edits behind a 400.
@@ -139,7 +158,9 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 				? clampModelsLevels(parsed.settings as ModelsSettings)
 				: section === "agent" && agentHealed
 					? agentHealed
-					: parsed.settings;
+					: section === "antigravity"
+						? antigravityOut
+						: parsed.settings;
 
 	// Read-modify-write ONE section of the record; everything else rides
 	// along untouched (other sections, unknown keys — sanitize preserves).

@@ -10,5 +10,10 @@ export async function register() {
 		// Materi inbox: PDFs dropped into <data>/materi-inbox/<matkul>/ are indexed on their own.
 		try { (await import("./src/server/materi-ingest.ts")).startMateriInbox(); }
 		catch (error) { console.error("[materi] Inbox watcher did not start:", error); }
+		// Antigravity: gemini dirs of chats that are gone or left agy (not awaited).
+		void import("./src/server/antigravity-runtime.ts")
+			.then(({ sweepAntigravityLeftovers }) => sweepAntigravityLeftovers())
+			.then((removed) => { if (removed.length) console.info(`[antigravity] Removed ${removed.length} leftover session folder(s).`); })
+			.catch((error) => console.error("[antigravity] Leftover session folders were not removed:", error));
 	}
 }

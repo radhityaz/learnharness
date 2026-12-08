@@ -10,7 +10,7 @@ import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.t
 import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } from "../core/plugins.ts";
 import type { ModelCatalogResponse } from "../core/contracts/models.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
-import { providerKeyMissing } from "../core/settings.ts";
+import { ANTIGRAVITY_PROVIDER, providerKeyMissing } from "../core/settings.ts";
 import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
 
 /** Complete dependency seam for off-network tests; production defaults are lazy
@@ -27,6 +27,20 @@ export interface PluginInferenceAdapter {
 }
 const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const subscription = (provider: string) => provider === "chatgpt" || NATIVE_SUBSCRIPTIONS.some((p) => p.logicalId === provider);
+/** Antigravity runs only its own agent loop (design B, docs/antigravity.md):
+ * plugins never see its models and can never call them. */
+export const ANTIGRAVITY_PLUGIN_REFUSAL = "Antigravity models can't be used by plugins.";
+function withoutAntigravity(listing: ModelCatalogResponse): ModelCatalogResponse {
+	const agy = (pin: { model: { provider: string } } | null) => pin?.model.provider === ANTIGRAVITY_PROVIDER;
+	return {
+		...listing,
+		models: listing.models.filter((m) => m.provider !== ANTIGRAVITY_PROVIDER),
+		providers: listing.providers.filter((p) => p.id !== ANTIGRAVITY_PROVIDER),
+		defaults: agy(listing.defaults) ? null : listing.defaults,
+		rolePins: Object.fromEntries(Object.entries(listing.rolePins).map(([role, pin]) => [role, agy(pin) ? null : pin])) as ModelCatalogResponse["rolePins"],
+		slots: Object.fromEntries(Object.entries(listing.slots).map(([slot, pin]) => [slot, agy(pin) ? null : pin])) as ModelCatalogResponse["slots"],
+	};
+}
 function abortError(): Error { return new DOMException("Plugin inference cancelled or disabled", "AbortError"); }
 function check(signal: AbortSignal): void { if (signal.aborted) throw abortError(); }
 /** Cancel the wait, not just the eventual transport. Removes listeners on every path. */
@@ -90,9 +104,10 @@ export function createPluginInference(
 	};
 	const catalog = async (caller = signal) => {
 		const deps = await bounded(dependencies(), caller);
-		return structuredClone(await bounded(deps.catalog(), caller));
+		return structuredClone(withoutAntigravity(await bounded(deps.catalog(), caller)));
 	};
 	const available = async (spec: PluginModelSpec, caller: AbortSignal) => {
+		if (spec.provider === ANTIGRAVITY_PROVIDER) throw new Error(ANTIGRAVITY_PLUGIN_REFUSAL);
 		const deps = await bounded(dependencies(), caller);
 		const listing = await bounded(deps.catalog(), caller);
 		if (!listing.providers.some((p) => p.id === spec.provider)) throw new Error(`Unknown model provider: ${spec.provider}`);

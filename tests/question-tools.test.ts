@@ -28,7 +28,8 @@ import {
 } from "../src/agent/tools.ts";
 import { TOGGLEABLE_TOOLS } from "../src/core/pending.ts";
 import { jobStore } from "../src/store/jobs.ts";
-import { probeQuizInputSchema, quizInputObject, quizInputProblems } from "../src/core/question-core.ts";
+import { askOptionProblems, probeQuizInputSchema, quizInputObject, quizInputProblems } from "../src/core/question-core.ts";
+import { bareQuestionTools } from "../src/agent/teacher-agent.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { PATHS } from "../config.ts";
 
@@ -359,6 +360,53 @@ describe("prepareQuestionArguments (the string-encoded options wobble)", () => {
 		assert.equal(prepare(arrayArgs), arrayArgs, "array args return the SAME object (no defensive copies)");
 		const unparseable = { question: "q", options: "not json", correctAnswer: "slope", explanation: "e" };
 		assert.equal(prepare(unparseable), unparseable, "unparseable strings pass through — validation reports honestly");
+	});
+
+	it("lifts bare-string options to {label} on every question tool (the agy probe incident, 2026-12-06)", () => {
+		const bare = ["Precision rises", "Recall rises"];
+		const tools = [
+			askUserQuestionTool,
+			probeQuizTool,
+			teachQuizToolFor({ chatId: "chat_x", chatStore: undefined as never }),
+			bareQuestionTools().quiz!,
+		];
+		for (const tool of tools) {
+			const prepare = (tool as unknown as { prepareArguments?: (a: unknown) => unknown }).prepareArguments;
+			assert.ok(prepare, `${tool.name} has the hook`);
+			for (const options of [bare, JSON.stringify(bare)]) {
+				const out = prepare({ question: "q", options, correctAnswer: "Precision rises", explanation: "e" });
+				assert.deepEqual((out as { options: unknown }).options, [{ label: "Precision rises" }, { label: "Recall rises" }]);
+			}
+		}
+	});
+});
+
+describe("unknown option fields are rejected at the tool boundary (the agy probe incident, 2026-12-06)", () => {
+	// Gemini "fixed" bare-string options as {label: "A", text: "…"}: pi's
+	// validation keeps extra keys, so the call landed and the dock showed
+	// only the letters. The execute-time refinement now returns it.
+	const lettered = {
+		question: "q",
+		options: [{ label: "A", text: "Precision rises" }, { label: "B", text: "Recall rises" }],
+		explanation: "e",
+		correctAnswer: "A",
+	};
+
+	it("probe returns the call with a message naming the field and the option shape", async () => {
+		const result = await probeQuizTool.execute("call_1", lettered as never, undefined as never, undefined as never);
+		const text = JSON.stringify(result.content);
+		assert.match(text, /options\[0\] has field\(s\) \\"text\\" that an option does not have/);
+		assert.match(text, /a quiz option is \{label, value\?\}: put the full answer text in label/);
+	});
+
+	it("ask allows description but rejects other fields", () => {
+		assert.deepEqual(askOptionProblems([{ label: "x", description: "d" } as never, { label: "y" }]), []);
+		assert.match(askOptionProblems([{ label: "x", text: "t" } as never, { label: "y" }])[0]!, /an ask option is \{label, value\?, description\?\}/);
+	});
+
+	it("quiz options reject description too (the field was removed from the quiz schema)", () => {
+		const problems = quizInputProblems({ options: [{ label: "x", description: "d" } as never, { label: "y" }], correctAnswer: "x" });
+		assert.match(problems[0]!, /options\[0\] has field\(s\) "description"/);
 	});
 });
 

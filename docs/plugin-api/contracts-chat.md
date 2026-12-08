@@ -4,6 +4,7 @@
 
 [API index](README.md) · [Data access and host boundaries](../plugin-authoring.md#backend-and-data)
 
+- [AntigravityState](#antigravitystate) — supporting declaration
 - [CallUsage](#callusage) — supporting declaration
 - [ChatKind](#chatkind) — supporting declaration
 - [ChatListItem](#chatlistitem)
@@ -17,6 +18,51 @@
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
 - [TurnUsage](#turnusage) — supporting declaration
+
+## AntigravityState
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+An Antigravity chat's link to its agy session.
+
+```ts
+export interface AntigravityState {
+    sessionId: string;
+    deliveredThrough: string | null;
+    phase: "primer" | "prober" | "teacher" | "practice" | null;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [sessionId](#antigravitystate-sessionid)
+- [deliveredThrough](#antigravitystate-deliveredthrough)
+- [phase](#antigravitystate-phase)
+
+### AntigravityState sessionId
+
+agy's session id (resumed with `session/load` after a restart).
+
+```ts
+sessionId: string;
+```
+
+### AntigravityState deliveredThrough
+
+Id of the last record message agy has seen; null before the first turn.
+
+```ts
+deliveredThrough: string | null;
+```
+
+### AntigravityState phase
+
+The agent phase whose instructions agy last received, so a phase
+change sends the new phase's brief exactly once.
+
+```ts
+phase: "primer" | "prober" | "teacher" | "practice" | null;
+```
 
 ## CallUsage
 
@@ -163,11 +209,12 @@ export interface ChatRecord {
     extractions?: ExtractionRunUsage[];
     settings?: ChatSettings;
     sideChats?: SideChatThread[];
+    antigravity?: AntigravityState;
     version?: number;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [AntigravityState](contracts-chat.md#antigravitystate), [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -183,6 +230,7 @@ export interface ChatRecord {
 - [extractions](#chatrecord-extractions)
 - [settings](#chatrecord-settings)
 - [sideChats](#chatrecord-sidechats)
+- [antigravity](#chatrecord-antigravity)
 - [version](#chatrecord-version)
 
 ### ChatRecord id
@@ -275,6 +323,17 @@ all threads; already-recorded teacher history is never rewritten.
 
 ```ts
 sideChats?: SideChatThread[];
+```
+
+### ChatRecord antigravity
+
+Antigravity (agy) chats only (design B, docs/antigravity.md): the
+agy session that holds the conversation, and how far into `messages`
+agy has already been told. LearnHarness never replays history into
+agy; each turn sends only what follows the watermark.
+
+```ts
+antigravity?: AntigravityState;
 ```
 
 ### ChatRecord version

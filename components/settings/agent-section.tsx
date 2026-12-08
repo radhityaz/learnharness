@@ -63,6 +63,7 @@ import { PromptSegmentDialog, type PromptDeleteOutcome, type PromptSaveOutcome }
 import { PromptSegmentRow, promptSegmentName } from "./prompt-segment-row";
 import type React from "react";
 import {
+	ANTIGRAVITY_PROVIDER,
 	COMPACTION_THRESHOLD_FLOOR,
 	MODEL_SLOTS,
 	SEARCH_ENGINES,
@@ -697,7 +698,8 @@ export function AgentSection({
 										menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 									>
 										<ModelMenuList
-											models={catalog ?? undefined}
+											// No slot holds agy: it runs only through Antigravity mode.
+											models={catalog?.filter((m) => m.provider !== ANTIGRAVITY_PROVIDER)}
 											effectiveId={modelId}
 											effectiveProvider={provider}
 											vision={slot === "vision"}

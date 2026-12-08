@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { PluginModelPickerProps, PluginThinkingPickerProps } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, type PluginModelPickerProps, type PluginThinkingPickerProps } from "@/src/core";
 import { useModelCatalog } from "@/components/model-catalog";
 import { ModelPickerPill } from "@/components/model-picker-pill";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -56,7 +56,8 @@ export function PluginModelPicker({ value, onChange, disabled, onError, commandR
 		</ModelPickerPill>
 		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-model-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl">
 			{error && <div role="alert" className="text-destructive">{error}</div>}
-			<ModelMenuList models={catalog?.models} effectiveId={value?.id} effectiveProvider={value?.provider} onPick={(model) => {
+			{/* Plugins can never use Antigravity (design B): agy runs only its own agent. */}
+			<ModelMenuList models={catalog?.models.filter((m) => m.provider !== ANTIGRAVITY_PROVIDER)} effectiveId={value?.id} effectiveProvider={value?.provider} onPick={(model) => {
 				setError(undefined);
 				Promise.resolve().then(() => onChange({ provider: model.provider, id: model.id })).then(close).catch((error: unknown) => {
 					setError(error instanceof Error ? error.message : String(error)); onError?.(error);

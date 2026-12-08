@@ -9,6 +9,7 @@ import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
+import { antigravityRuntime } from "./antigravity-runtime.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -178,6 +179,9 @@ function finishChatRecordDeletion(chatId: string): number {
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
+		// An Antigravity chat's agy session and tool host go with it (no await:
+		// this block stays synchronous; closing is best effort).
+		void antigravityRuntime().closeChat(chatId).catch(() => {});
 	}
 	return jobsRemoved;
 }

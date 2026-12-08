@@ -13,7 +13,8 @@
 
 import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { isHexColor, type ChatSettings } from "../core";
+import { isHexColor, type AntigravitySettings, type ChatSettings } from "../core";
+import { AGY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
 import type {
 	AgentSettings,
@@ -107,6 +108,41 @@ export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{
 	return { ok: true, settings: { enabled: raw.enabled } };
 }
 
+/** Antigravity runs only the conversation (Antigravity mode / chat
+ *  picker): agy is its own agent loop, never a model slot or a role. */
+function agyRefused(override: RoleModelOverride, field: string): string | null {
+	return override.model?.provider === AGY_PROVIDER
+		? `${field} cannot use an Antigravity model: Antigravity models are picked for new chats in Antigravity mode`
+		: null;
+}
+
+/** antigravity: the app-wide opt-in (Antigravity mode), the agy model new
+ *  chats start on in that mode, and the side-question model for
+ *  Antigravity chats. Catalog validity is checked by the route. */
+export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<AntigravitySettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: AntigravitySettings = {};
+	if (raw.enabled !== undefined) {
+		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+		settings.enabled = raw.enabled;
+	}
+	if (raw.newChat !== undefined) {
+		const parsed = parseRoleOverride(raw.newChat, "newChat");
+		if (!parsed.ok) return { ok: false, error: parsed.error };
+		if (parsed.override.model?.provider !== AGY_PROVIDER) return { ok: false, error: "newChat must be an Antigravity model" };
+		settings.newChat = parsed.override;
+	}
+	if (raw.sideQuestion !== undefined) {
+		const parsed = parseRoleOverride(raw.sideQuestion, "sideQuestion");
+		if (!parsed.ok) return { ok: false, error: parsed.error };
+		const refused = agyRefused(parsed.override, "sideQuestion");
+		if (refused) return { ok: false, error: refused };
+		if (Object.keys(parsed.override).length) settings.sideQuestion = parsed.override;
+	}
+	return { ok: true, settings };
+}
+
 /** agent.models: only the six known background roles; each override's
  *  fields mirror ChatSettings (model pair + independent thinkingLevel). */
 function parseRoleOverride(value: unknown, role: string): { ok: true; override: RoleModelOverride } | { ok: false; error: string } {
@@ -173,6 +209,8 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 			}
 			const override = parseRoleOverride(value, role);
 			if (!override.ok) return { ok: false, error: override.error };
+			const refused = agyRefused(override.override, role);
+			if (refused) return { ok: false, error: refused };
 			if (Object.keys(override.override).length) parsed[role as BackgroundModelRole] = override.override;
 		}
 		if (Object.keys(parsed).length) settings.models = parsed;
@@ -430,6 +468,8 @@ export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<Model
 		}
 		const parsed = parseRoleOverride(raw[key], key);
 		if (!parsed.ok) return { ok: false, error: parsed.error };
+		const refused = agyRefused(parsed.override, `slot "${key}"`);
+		if (refused) return { ok: false, error: refused };
 		// BYOK (owner, 2026-09-22): a slot IS a model choice — no factory
 		// floor exists, so a thinkingLevel alone can never run; every slot
 		// write must carry the model (the level is an optional rider). An
@@ -544,6 +584,7 @@ export const SETTINGS_SECTIONS = {
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
+	antigravity: parseAntigravitySettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

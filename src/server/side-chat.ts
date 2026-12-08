@@ -12,7 +12,8 @@ import {
 } from "../core/side-chat.ts";
 import { collectCitations } from "../core/citations.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
-import { resolveSideQuestionSpec } from "../core/settings-resolution.ts";
+import { resolveConversationSpec, resolveSideQuestionSpec, resolveSlot } from "../core/settings-resolution.ts";
+import { ANTIGRAVITY_PROVIDER } from "../core/settings.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../core/settings.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
@@ -265,10 +266,13 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 }
 
 async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {
-	const spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings());
-	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
+	const settings = stores.settingsStore.readSettings();
+	const spec = resolveSideQuestionSpec(record.settings, settings);
+	// Antigravity chats ask their own side-question model, else the cheap slot.
+	const slot = resolveConversationSpec(record.settings, resolveSlot(settings?.models?.strong))?.provider === ANTIGRAVITY_PROVIDER ? "cheap" : "strong";
+	if (!spec) return Response.json(modelsNotConfigured([slot]), { status: 503 });
 	if (isSubscriptionProvider(spec.provider)) await refreshConnectionCatalog(spec.provider);
-	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, ["strong"]), { status: 503 });
+	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, [slot]), { status: 503 });
 	try {
 		let denied = false;
 		const engine = piEngineForSpec(spec, false, { captured() {}, beforeDispatch() {}, noDispatch() { denied = true; } },
