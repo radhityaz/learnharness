@@ -15,6 +15,7 @@ import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
 import { Hint } from "@/components/ui/hint";
+import { ReadAloudButton } from "@/components/read-aloud";
 import { cn } from "@/lib/utils";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
@@ -1907,7 +1908,7 @@ export function Chat({
 											</div>
 									) : (
 									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
-									<MessageContent className="w-full">
+									<MessageContent className="w-full overflow-clip">
 											{m.parts.map((part, pi) => {
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
 												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
@@ -1944,8 +1945,13 @@ export function Chat({
 														const sourceId = textPartMessageId(part.id);
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage lh-lesson">
+															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage lh-lesson relative">
 																<MessageResponse>{part.text}</MessageResponse>
+																{part.text?.trim() && !(status === "streaming" && isLastPart) && (
+																	<div className="lh-read-aloud-rail">
+																		<ReadAloudButton id={`${m.id}:${part.id || pi}`} markdown={part.text ?? ""} className="pointer-events-auto sticky top-3" />
+																	</div>
+																)}
 															</div>
 														);
 													}

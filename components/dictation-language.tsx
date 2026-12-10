@@ -1,20 +1,60 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DICTATION_LANGUAGES, type DictationLanguage } from "@/src/core";
+import { DICTATION_ENGINES, DICTATION_LANGUAGES, FACTORY_SETTINGS, TTS_VOICES, isTtsVoice, type DictationLanguage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
-import { SettingsMenuTrigger, SettingsRow } from "@/components/settings/controls";
+import { SettingsMenuTrigger, SettingsRow, SettingsSegmentedControl, ThinSelect } from "@/components/settings/controls";
 import { SearchMenuList } from "@/components/settings/search-menu-list";
 import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
+import { useSpeechVoice } from "@/components/speech-preference";
 
 type LanguagePreference = ReturnType<typeof useDictationLanguage>;
+
+/** Which service transcribes (owner 2026-12-09): OpenAI by default. */
+export function DictationEngineSetting() {
+	const { engine, language, saving, error, saveEngine } = useDictationLanguage();
+	const active = useDictationActive();
+	return <SettingsRow label="Engine" hint={error ?? undefined} testid="row-dictation-engine" dimmed={active}>
+		<SettingsSegmentedControl
+			label="Dictation engine"
+			options={DICTATION_ENGINES.map(({ id, label }) => ({ value: id, label }))}
+			value={engine ?? FACTORY_SETTINGS.dictation.engine}
+			disabled={active || saving || language === undefined}
+			testidPrefix="dictation-engine"
+			onChange={(next) => { void saveEngine(next); }}
+		/>
+	</SettingsRow>;
+}
+
+/** The read-aloud voice (owner 2026-12-09): default marin. */
+export function SpeechVoiceSetting() {
+	const { voice, saving, error, save } = useSpeechVoice();
+	return <SettingsRow label="Voice" hint={error ?? "Read-aloud uses an AI-generated voice."} testid="row-speech-voice">
+		<ThinSelect
+			value={voice ?? FACTORY_SETTINGS.speech.voice}
+			ariaLabel="Read-aloud voice"
+			testid="speech-voice"
+			disabled={saving || voice === undefined}
+			onChange={(next) => { if (isTtsVoice(next)) void save(next); }}
+		>
+			{TTS_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+		</ThinSelect>
+	</SettingsRow>;
+}
 
 export function DictationLanguageSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
+	// The language picker steers Deepgram only; OpenAI always hints
+	// Indonesian + English (owner 2026-12-09).
+	if (preference.engine === "openai") {
+		return <SettingsRow label="Language" testid="row-dictation-language" dimmed={active}>
+			<span data-testid="dictation-language-fixed" className="font-ui text-xs text-muted-foreground">Indonesian + English</span>
+		</SettingsRow>;
+	}
 	return <SettingsRow label="Language" testid="row-dictation-language" dimmed={active}>
 		<DictationLanguagePicker preference={preference} disabled={active} />
 	</SettingsRow>;

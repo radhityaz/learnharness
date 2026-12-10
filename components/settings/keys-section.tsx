@@ -44,7 +44,8 @@ import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { DictationLanguageSetting } from "@/components/dictation-language";
+import { DictationEngineSetting, DictationLanguageSetting, SpeechVoiceSetting } from "@/components/dictation-language";
+import { useDictationLanguage } from "@/components/dictation-preference";
 
 /** One pi-ai provider with plain API-key auth (the Platform seam —
  *  derived from pi-ai's own env-key table; no drift possible). */
@@ -604,17 +605,18 @@ export function KeysSection({
 					/>
 				))}
 				{label === "Dictation" && <>
+					<DictationEngineSetting />
 					<DictationLanguageSetting />
-					<p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
-						Create a <a
-							href="https://console.deepgram.com/"
-							target="_blank"
-							rel="noreferrer"
-							className="underline underline-offset-2 hover:text-foreground"
-						>Deepgram API key</a> with the Member role or higher, then add it above.
-					</p>
+					<DictationSetupHint />
 				</>}
 			</SettingsGroup>)}
+
+			<SettingsGroup label="Read aloud" testid="group-read-aloud">
+				<SpeechVoiceSetting />
+				<p data-testid="read-aloud-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
+					Reads tutor answers with OpenAI gpt-realtime-2.1, using the same OpenAI key as dictation.
+				</p>
+			</SettingsGroup>
 
 		</div>
 	);
@@ -1056,4 +1058,22 @@ function CustomEndpointEditor({
 			)}
 		</div>
 	);
+}
+
+/** The engine-specific setup line under the Dictation group. */
+function DictationSetupHint() {
+	const { engine } = useDictationLanguage();
+	if (engine === "openai") {
+		return <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
+			OpenAI dictation uses gpt-transcribe. Add an OpenAI key under model providers, set OPENAI_API_KEY, or put the key in ~/openai.key.
+		</p>;
+	}
+	return <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
+		Create a <a
+			href="https://console.deepgram.com/"
+			target="_blank"
+			rel="noreferrer"
+			className="underline underline-offset-2 hover:text-foreground"
+		>Deepgram API key</a> with the Member role or higher, then add it above.
+	</p>;
 }

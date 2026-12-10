@@ -208,7 +208,17 @@ body {
 }
 .lh-lesson .lh-prose > :where(p, ul, ol, blockquote, hr, h1, h2, h3, h4, h5, h6, [data-testid="md-callout"]) {
 	width: 100%;
-	max-width: calc(var(--lh-prose-size) * 34.8);
+	max-width: min(calc(var(--lh-prose-size) * 34.8), calc(100% - 5rem));
+}
+/* The read-aloud speaker's track: just right of the text measure, as tall as
+   the answer, so the sticky button follows the scroll (the message clips with
+   overflow: clip, which is no scroll container). On narrow columns it sits in
+   the 2.5rem the measure leaves on each side. */
+.lh-read-aloud-rail {
+	position: absolute;
+	inset-block: 0;
+	left: min(calc(50% + var(--lh-prose-size) * 17.4 + 8px), calc(100% - 2rem));
+	pointer-events: none;
 }
 
 /* Transcript width (Appearance → Transcript width; session pages). The

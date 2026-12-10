@@ -40,6 +40,7 @@ import {
 	type FactorySettings,
 	type GeneralSettings,
 	type DictationSettings,
+	type SpeechSettings,
 	type CompactionSettings,
 	type CustomModel,
 	type CustomModelOverride,
@@ -83,6 +84,7 @@ export function resolveExpandByDefault(stored: AppearanceSettings["expandByDefau
 export interface EffectiveSettings {
 	general: Required<GeneralSettings>;
 	dictation: Required<DictationSettings>;
+	speech: Required<SpeechSettings>;
 	agent: {
 		workerRequestConcurrency: number;
 		models: Record<BackgroundModelRole, EffectiveModelSpec | undefined>;
@@ -221,6 +223,10 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		},
 		dictation: {
 			language: record?.dictation?.language ?? FACTORY_SETTINGS.dictation.language,
+			engine: record?.dictation?.engine ?? FACTORY_SETTINGS.dictation.engine,
+		},
+		speech: {
+			voice: record?.speech?.voice ?? FACTORY_SETTINGS.speech.voice,
 		},
 		agent: {
 			workerRequestConcurrency: agent.workerRequestConcurrency ?? FACTORY_SETTINGS.agent.workerRequestConcurrency,

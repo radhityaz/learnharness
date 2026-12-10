@@ -4,7 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
-import { deepgramListenUrl, type DictationLanguage } from "@/src/core";
+import {
+	OPENAI_CHUNK_FRAMES, deepgramListenUrl, encodeWav, frameRms, quietestCut,
+	type DictationEngine, type DictationLanguage,
+} from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
@@ -111,6 +114,36 @@ export const DEEPGRAM_KEY_ID = "DEEPGRAM_API_KEY";
  * it and deep-links Settings → Keys → the Deepgram row. */
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
 export const DICTATION_ACTIVE_ELSEWHERE = "Dictation is active elsewhere";
+/** The OpenAI engine's keyless line (owner 2026-12-09); its click opens
+ *  Settings → Keys, where the OpenAI provider key can be added. */
+export const DICTATION_KEYLESS_OPENAI = "Dictation needs an OpenAI key";
+
+/* OpenAI engine (owner, 2026-12-09): no socket. The same capture graph
+ * feeds frames into a chunk buffer; every ~5 minutes the chunk is cut at
+ * its quietest frame and uploaded in the background to /api/stt/transcribe
+ * (gpt-transcribe, key server-side); Stop uploads the rest, awaits every
+ * chunk and joins the texts in order — the deferred-transcript contract is
+ * unchanged. */
+async function transcribeChunk(frames: Int16Array[], signal: AbortSignal): Promise<string> {
+	const res = await fetch("/api/stt/transcribe", {
+		method: "POST",
+		headers: { "Content-Type": "audio/wav" },
+		body: encodeWav(frames),
+		signal,
+	});
+	const data = (await res.json().catch(() => ({}))) as { text?: string; message?: string };
+	if (!res.ok) {
+		if (res.status === 503) throw new Error(DICTATION_KEYLESS_OPENAI);
+		throw new Error(data.message ?? `transcription route ${res.status}`);
+	}
+	return data.text ?? "";
+}
+
+async function openaiReady(): Promise<void> {
+	const res = await fetch("/api/stt/transcribe");
+	if (res.status === 503) throw new Error(DICTATION_KEYLESS_OPENAI);
+	if (!res.ok) throw new Error(`transcription route ${res.status}`);
+}
 
 // Mounted controllers do not claim capture. Only start() acquires the single
 // window-wide owner, synchronously, before settings/mic/token awaits.
@@ -345,7 +378,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 }): Dictation {
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
-	const { getLanguage } = useDictationLanguage();
+	const { getLanguage, getEngine } = useDictationLanguage();
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
 	const setPhase = useCallback((next: DictationPhase) => {
@@ -394,6 +427,14 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const waitersRef = useRef<Array<{ resolve: () => void; reject: (error: unknown) => void }>>([]);
 	const appendFailureRef = useRef<{ error: unknown } | null>(null);
 	const appendPendingRef = useRef(false);
+	/** This run's engine (fixed at start). */
+	const engineRef = useRef<DictationEngine>("openai");
+	/** OpenAI engine: frames + per-frame RMS of the chunk being captured,
+	 *  the in-flight chunk uploads (in order), and their abort switch. */
+	const chunkFramesRef = useRef<Int16Array[]>([]);
+	const chunkLevelsRef = useRef<number[]>([]);
+	const uploadsRef = useRef<Promise<string>[]>([]);
+	const uploadAbortRef = useRef<AbortController | null>(null);
 
 	/** Flush into this run's fixed destination. Called exactly once at cleanup; the
 	 *  buffer clears itself so double-cleanup is a no-op. */
@@ -424,6 +465,11 @@ export function useDictation({ append, destination = "primary", disabled = false
 			safetyRef.current = null;
 		}
 		pendingRef.current = [];
+		chunkFramesRef.current = [];
+		chunkLevelsRef.current = [];
+		uploadsRef.current = [];
+		uploadAbortRef.current?.abort();
+		uploadAbortRef.current = null;
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
 		streamRef.current = null;
 		sourceRef.current?.disconnect();
@@ -550,8 +596,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 		pendingRef.current = []; // fresh run, fresh queue (mitigation A)
 		const gen = ++genRef.current;
 		let language: DictationLanguage;
+		let engine: DictationEngine;
 		try {
 			language = await getLanguage();
+			engine = await getEngine();
 		} catch (e) {
 			if (gen !== genRef.current) return;
 			setError(e instanceof Error ? e.message : "Dictation language unavailable");
@@ -566,7 +614,13 @@ export function useDictation({ append, destination = "primary", disabled = false
 		// the token runs concurrently with it. 127.0.0.1 is a secure
 		// context, so getUserMedia works without TLS; macOS TCC prompts on
 		// first use.
-		const tokenPromise = warmTokens.mint();
+		engineRef.current = engine;
+		chunkFramesRef.current = [];
+		chunkLevelsRef.current = [];
+		uploadsRef.current = [];
+		uploadAbortRef.current = engine === "openai" ? new AbortController() : null;
+		// OpenAI: a local key probe stands in for the token (same concurrency).
+		const tokenPromise: Promise<string> = engine === "openai" ? openaiReady().then(() => "") : warmTokens.mint();
 		tokenPromise.catch(() => {}); // surfaced below; no unhandled rejection
 		const micPromise = navigator.mediaDevices.getUserMedia({
 			audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -594,6 +648,21 @@ export function useDictation({ append, destination = "primary", disabled = false
 				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer };
 				if (msg.type === "level") {
 					levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
+				} else if (msg.type === "audio" && engine === "openai") {
+					const frame = new Int16Array(msg.buffer!);
+					chunkFramesRef.current.push(frame);
+					chunkLevelsRef.current.push(frameRms(frame));
+					if (chunkFramesRef.current.length >= OPENAI_CHUNK_FRAMES) {
+						// Cut at the quietest frame of the last ~2s; the tail
+						// after it starts the next chunk.
+						const cut = quietestCut(chunkLevelsRef.current) + 1;
+						const chunk = chunkFramesRef.current.slice(0, cut);
+						chunkFramesRef.current = chunkFramesRef.current.slice(cut);
+						chunkLevelsRef.current = chunkLevelsRef.current.slice(cut);
+						const upload = transcribeChunk(chunk, uploadAbortRef.current!.signal);
+						upload.catch(() => {}); // surfaced at stop
+						uploadsRef.current.push(upload);
+					}
 				} else if (msg.type === "audio") {
 					const ws = wsRef.current;
 					if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg.buffer!);
@@ -634,10 +703,14 @@ export function useDictation({ append, destination = "primary", disabled = false
 			return;
 		}
 		if (gen !== genRef.current) return;
+		if (engine === "openai") {
+			setPhase("recording"); // no socket: capture is the whole live phase
+			return;
+		}
 		// Mitigation B: the handshake fires the moment the graph is live,
 		// overlapping any remaining token wait — mic-gated, never before it.
 		openSocket(gen, token, language);
-	}, [openSocket, cleanup, getLanguage, owner, primary, setPhase]);
+	}, [openSocket, cleanup, getEngine, getLanguage, owner, primary, setPhase]);
 
 	const stop = useCallback(() => {
 		const gen = genRef.current;
@@ -652,6 +725,34 @@ export function useDictation({ append, destination = "primary", disabled = false
 		sourceRef.current = null;
 		workletRef.current?.disconnect();
 		workletRef.current = null;
+
+		if (engineRef.current === "openai") {
+			// Upload the rest, then await every chunk in order. The joined
+			// texts become the deferred transcript; a failed chunk keeps the
+			// others and reports its error.
+			const signal = uploadAbortRef.current?.signal;
+			if (chunkFramesRef.current.length > 0 && signal) {
+				const last = transcribeChunk(chunkFramesRef.current, signal);
+				last.catch(() => {});
+				uploadsRef.current.push(last);
+			}
+			chunkFramesRef.current = [];
+			chunkLevelsRef.current = [];
+			void Promise.allSettled(uploadsRef.current).then((results) => {
+				if (gen !== genRef.current) return;
+				const texts: string[] = [];
+				let failure: string | null = null;
+				for (const r of results) {
+					if (r.status === "fulfilled") {
+						if (r.value) texts.push(r.value);
+					} else failure ??= r.reason instanceof Error ? r.reason.message : "Transcription failed";
+				}
+				bufferRef.current = texts;
+				if (failure) setError(failure);
+				cleanup();
+			});
+			return;
+		}
 
 		const ws = wsRef.current;
 		if (ws && ws.readyState === WebSocket.OPEN) {
@@ -763,7 +864,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 	 *  idle button deep-links Settings → Keys → the Deepgram row and clears
 	 *  the error — the surface is clean when the user returns. Any other
 	 *  error keeps the old behavior (click = retry, which clears). */
-	const keyless = error === DICTATION_KEYLESS;
+	const keyless = error === DICTATION_KEYLESS || error === DICTATION_KEYLESS_OPENAI;
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
 	/** Adaptive cell count (owner round 2): derived from the meter's
 	 *  measured width — narrow rows show fewer bars instead of
@@ -818,7 +919,8 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 					onClick={() => {
 						if (keyless) {
 							clearError();
-							openSettings("keys", DEEPGRAM_KEY_ID);
+							if (error === DICTATION_KEYLESS_OPENAI) openSettings("keys");
+							else openSettings("keys", DEEPGRAM_KEY_ID);
 						} else {
 							toggle();
 						}

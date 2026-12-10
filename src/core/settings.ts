@@ -35,7 +35,8 @@ import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
+import { isDictationEngine, isDictationLanguage, type DictationEngine, type DictationLanguage } from "./dictation.ts";
+import { isTtsVoice, type TtsVoice } from "./speech.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
@@ -346,6 +347,13 @@ export interface GeneralSettings {
 /** One app-wide dictation preference, shared by every composer. */
 export interface DictationSettings {
 	language?: DictationLanguage;
+	/** Which speech-to-text service runs dictation (default OpenAI). */
+	engine?: DictationEngine;
+}
+
+/** Read-aloud (TTS) preference: the Realtime voice. */
+export interface SpeechSettings {
+	voice?: TtsVoice;
 }
 
 /** Agent settings — everything about the non-conversation machinery. */
@@ -558,6 +566,7 @@ export interface UserSettings {
 	version: number;
 	general?: GeneralSettings;
 	dictation?: DictationSettings;
+	speech?: SpeechSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
 	/** Antigravity (agy): the app-wide opt-in (absent/invalid is off) and
@@ -585,6 +594,7 @@ export interface FactorySettings {
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
 	general: Required<GeneralSettings>;
 	dictation: Required<DictationSettings>;
+	speech: Required<SpeechSettings>;
 	appearance: {
 		theme: string;
 		background: string | null;
@@ -612,7 +622,8 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
 	general: { autoUpdate: true },
-	dictation: { language: "en" },
+	dictation: { language: "en", engine: "openai" },
+	speech: { voice: "marin" },
 	appearance: {
 		theme: "default",
 		background: null, // null = the active theme's background
@@ -969,9 +980,19 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.dictation !== undefined) {
 		const raw = r.dictation;
-		out.dictation = raw !== null && typeof raw === "object" && !Array.isArray(raw) &&
-			isDictationLanguage((raw as Record<string, unknown>).language)
-			? { language: (raw as DictationSettings).language }
+		const section: DictationSettings = {};
+		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+			const d = raw as Record<string, unknown>;
+			if (isDictationLanguage(d.language)) section.language = d.language;
+			if (isDictationEngine(d.engine)) section.engine = d.engine;
+		}
+		out.dictation = section;
+	}
+	if (r.speech !== undefined) {
+		const raw = r.speech;
+		out.speech = raw !== null && typeof raw === "object" && !Array.isArray(raw) &&
+			isTtsVoice((raw as Record<string, unknown>).voice)
+			? { voice: (raw as SpeechSettings).voice }
 			: {};
 	}
 	if (r.claudeCode !== undefined) {
