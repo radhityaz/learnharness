@@ -63,7 +63,7 @@ export type AgentKind = "primer" | "prober" | "teacher" | "practice";
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "prime_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "plan_show", "round_status", "grade_answer", "round_next", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -341,7 +341,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
  * handler keys teacher construction on.
  */
 export function createPrimerAgent(ctx: PrimerToolContext, opts: AgentBuildOptions = {}) {
-	return baseAgentOptions("primer", opts, Object.values(opts.tools ?? createPrimerTools(ctx)));
+	return baseAgentOptions("primer", opts, Object.values(opts.tools ?? createPrimerTools(ctx, opts.toolToggles)));
 }
 
 export function createProberAgent(ctx: ProberToolContext, opts: AgentBuildOptions = {}) {

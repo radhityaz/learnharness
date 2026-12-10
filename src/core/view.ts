@@ -522,9 +522,12 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			// group, IN FLOW after the last successful plan_init call.
 			const group = out[out.length - 1];
 			if (!group || group.role !== "assistant") return;
-			const idx = lastSuccessfulPlanInit(group.parts);
-			if (idx === -1) return;
-			const { block } = marker.details as { planCallId: string; block: PlanBlockData };
+			const { planCallId, block } = marker.details as { planCallId: string; block: PlanBlockData };
+			// A progress map follows the call that ended the stage, or closes
+			// the turn when no single call did.
+			const anchor = block.progress ? group.parts.findIndex((p) => p.toolCallId === planCallId) : lastSuccessfulPlanInit(group.parts);
+			if (anchor === -1 && !block.progress) return;
+			const idx = anchor === -1 ? group.parts.length - 1 : anchor;
 			group.parts.splice(idx + 1, 0, { type: "data-plan-block", id: marker.id, data: block });
 			return;
 		}

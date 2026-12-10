@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo } from "react";
-import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
+import { derivedNodeStatus, derivePlanStatuses, roadmapProgress } from "@/src/core";
 import {
 	PlanDiagram,
 	PlanLayoutProbe,
@@ -50,6 +50,7 @@ export function PlanMarginalia({ messages }: { messages: readonly PopupMessage[]
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
 		[tree, messages],
 	);
+	const progress = useMemo(() => (tree ? roadmapProgress(tree, messages) : null), [tree, messages]);
 	const plan = usePlanLayout(tree);
 	const { appearance } = useAppearance();
 	if (!tree || tree.nodes.length === 0) return null; // no plan yet: nothing in the margin
@@ -66,6 +67,7 @@ export function PlanMarginalia({ messages }: { messages: readonly PopupMessage[]
 				pad={MARGIN_PAD}
 				textCap={appearance.proseFontSize}
 				fill
+				markOf={(id) => progress?.marks[id] ?? "none"}
 			/>
 			<PlanLayoutProbe probe={plan.probe} />
 		</>

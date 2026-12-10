@@ -122,8 +122,9 @@ describe("priming flow (scripted model)", () => {
 			(context) => {
 				const last = context.messages.at(-1) as { content?: Array<{ text?: string }> };
 				assert.match(last.content?.[0]?.text ?? "", /ch08\.pdf \| p\. 22/, "the primer sees the real search result");
-				return fauxAssistantMessage([fauxText("Slack is LS minus ES. Tell me when you are ready.")]);
+				return fauxAssistantMessage([fauxToolCall("plan_init", { mermaid: "graph TD\n  slack[Slack]" }, { id: "c-map" })], { stopReason: "toolUse" });
 			},
+			() => fauxAssistantMessage([fauxText("This is the roadmap. Do you agree?")]),
 			() => fauxAssistantMessage([fauxToolCall("prime_done", { pages: [{ doc: "ch08.pdf", page: 22 }], summary: "Covered total and free slack." }, { id: "c-done" })], { stopReason: "toolUse" }),
 			() => fauxAssistantMessage([fauxText("Over to the probe.")]),
 		]);
@@ -153,7 +154,7 @@ describe("priming flow (scripted model)", () => {
 		assert.ok(!primerTools.includes("probe") && !primerTools.includes("quiz"), "the primer cannot quiz");
 		assert.equal(phaseAt3Lh(chatStore.getChat(chat.id)!.messages), "prime");
 
-		await drain(post(chat.id, { type: "text", text: "siap" }), factory);
+		await drain(post(chat.id, { type: "text", text: "setuju" }), factory);
 		assert.equal(builds[1], "primer", "still priming until prime_done concludes");
 
 		const marker = `steer_prime_${chat.id}`;

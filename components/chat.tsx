@@ -69,12 +69,12 @@ import {
 	type LhMessage,
 	type ModelSlotName,
 } from "@/src/core";
-import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
+import { PlanBlock, PlanPopup, latestTree, progressLine, roundLine } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
-import type { PlanBlockData } from "@/src/core";
+import { progressPercent, roadmapProgress, roundState, roundSummary, type PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
@@ -1288,6 +1288,8 @@ export function Chat({
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
+	const planProgress = useMemo(() => (planTree ? roadmapProgress(planTree, messages) : null), [planTree, messages]);
+	const planRound = useMemo(() => (planTree ? roundSummary(roundState(planTree, messages)) : null), [planTree, messages]);
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1730,7 +1732,7 @@ export function Chat({
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
 					{planTree && (
-						<Hint label="Open the full plan" side="bottom">
+						<Hint label={planProgress && planRound ? `${roundLine(planRound)} · ${progressLine(planProgress)}` : "Open the full plan"} side="bottom">
 <button
 							type="button"
 							data-testid="plan-chip"
@@ -1742,6 +1744,20 @@ export function Chat({
 						>
 							<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
 							Plan
+							{planRound && (
+								<span data-testid="plan-chip-round" aria-label={roundLine(planRound)} className="tabular-nums text-foreground">
+									<span className="max-lg:hidden">Ronde </span><span className="lg:hidden">R</span>{planRound.round}
+									<span className="max-xl:hidden"> {planRound.name}</span> {planRound.passed}/{planRound.total}
+									<span aria-hidden> ·</span>
+								</span>
+							)}
+							{planProgress && (
+								<span data-testid="plan-chip-progress" aria-label={progressLine(planProgress)} className="tabular-nums text-foreground">
+									<span className="max-lg:hidden">Dibahas </span>{progressPercent(planProgress.covered, planProgress.total)}%
+									<span aria-hidden> · </span>
+									<span className="max-lg:hidden">Teruji </span>{progressPercent(planProgress.proven, planProgress.total)}%
+								</span>
+							)}
 						</button>
 </Hint>
 					)}

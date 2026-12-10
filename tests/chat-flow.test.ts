@@ -66,7 +66,7 @@ const QUIZ_INPUT = {
 	correctAnswer: "Mercury",
 	explanation: "Mercury is the innermost planet.",
 	type: "check",
-	nodeId: "planet-order",
+	nodeId: "planet-order", level: "understand",
 };
 
 /** Turn 1: a bit of reasoning, then the quiz tool call. Turn 2: plain text.
@@ -661,7 +661,7 @@ describe("teacher chat flow (scripted model)", () => {
 		const BAD_QUIZ_INPUT = {
 			question: "What is Nietzsche's genealogical claim about religion?",
 			type: "check",
-			nodeId: "genealogy",
+			nodeId: "genealogy", level: "understand",
 			options: [{ label: "A cultural diagnosis" }, { label: "Atheism as a conclusion" }],
 			correctAnswer: "cultural-diagnosis", // the exact live failure shape: a slug, no match
 			explanation: "Genealogy diagnoses, it does not convert.",
@@ -741,7 +741,7 @@ describe("teacher chat flow (scripted model)", () => {
 		const STRINGY_QUIZ_INPUT = {
 			question: "Lewis's indexical analysis of 'actual' — which is it?",
 			type: "check",
-			nodeId: "indexicals",
+			nodeId: "indexicals", level: "understand",
 			options: "definitely not a JSON array — denim all the way down", // ← unhealable garbage
 			correctAnswer: "indexical",
 			explanation: "Indexical: every world is actual to its own inhabitants.",
@@ -1300,7 +1300,7 @@ it("explain tool call persists as a pending part; the free-text answer reveals t
 	const EXPLAIN_INPUT = {
 		question: "Explain why Mercury is hard to observe.",
 		correctAnswer: "Its small angular separation from the Sun — it never strays far from the Sun in our sky.",
-		nodeId: "planet-order",
+		nodeId: "planet-order", level: "understand",
 		type: "check", // the teach explain's role field (owner, 2026-10-09)
 	};
 	const { engine, calls } = scriptedTeacher((cs) => [

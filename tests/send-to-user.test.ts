@@ -353,7 +353,7 @@ describe("send_to_user native flow (offline)", () => {
 	it("output + question streams, persists natively, replays, and reloads as prose before the question", async () => {
 		const lesson = "**Synthetic lesson:** four is twice two. $2 + 2 = 4$";
 		const quiz = {
-			type: "check", nodeId: "synthetic", question: "What is two plus two?",
+			type: "check", nodeId: "synthetic", level: "understand", question: "What is two plus two?",
 			options: [{ label: "Four", value: "4" }, { label: "Five", value: "5" }],
 			correctAnswer: "4", explanation: "Add two pairs.",
 		};
@@ -398,7 +398,7 @@ describe("send_to_user native flow (offline)", () => {
 });
 
 const guardQuizInput = {
-	type: "check", nodeId: "synthetic", question: "What is two plus two?",
+	type: "check", nodeId: "synthetic", level: "understand", question: "What is two plus two?",
 	options: [{ label: "Four", value: "4" }, { label: "Five", value: "5" }],
 	correctAnswer: "4", explanation: "Add two pairs.",
 };

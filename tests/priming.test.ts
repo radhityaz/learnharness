@@ -71,6 +71,16 @@ function resultFor(m: LhMessage, ok = true): LhMessage {
 }
 const SUMMARY = { pages: [{ doc: "d.pdf", page: 3 }], summary: "Covered AON and float." };
 
+/** A drawn roadmap the learner agreed to: prime_done is refused without one. */
+function agreedRoadmap(): LhMessage[] {
+	const id = `map_${++seq}`;
+	return [
+		{ ...call("plan_init", { mermaid: "graph TD\n  slack[Slack]" }), content: [{ type: "toolCall", id, name: "plan_init", arguments: {} }] } as never,
+		{ id: `r_${id}`, role: "toolResult", toolCallId: id, toolName: "plan_init", content: [], details: { ok: true }, isError: false, timestamp: 1 } as never,
+		{ id: `u_${id}`, role: "user", content: "setuju", timestamp: 1 } as never,
+	];
+}
+
 describe("primingOpen: the record decides whether the primer runs", () => {
 	it("a fresh session is primed only when priming is offered", () => {
 		assert.equal(primingOpen([], true), true);
@@ -99,6 +109,7 @@ describe("primingOpen: the record decides whether the primer runs", () => {
 describe("prime_done: the prime→probe seam", () => {
 	it("queues one handoff wake with the probe stage and fires once", async () => {
 		const chatId = newChat("Prime: ok");
+		chatStore.saveMessages(chatId, agreedRoadmap());
 		const delivered: SteerMessage[] = [];
 		const tool = primeDoneTool({ chatId, chatStore, deliver: (s) => delivered.push(s) }).prime_done!;
 		const res = await tool.execute("t1", SUMMARY);
@@ -110,7 +121,7 @@ describe("prime_done: the prime→probe seam", () => {
 		assert.equal((delivered[0]!.details as { stage: string }).stage, "probe");
 
 		const done = call("prime_done", SUMMARY);
-		chatStore.saveMessages(chatId, [done, resultFor(done)]);
+		chatStore.saveMessages(chatId, [...agreedRoadmap(), done, resultFor(done)]);
 		assert.equal(hasPrimeDone(chatStore.getChat(chatId)!.messages), true);
 		const again = await tool.execute("t2", SUMMARY);
 		assert.equal((again.details as { ok: boolean }).ok, false);
@@ -141,17 +152,20 @@ describe("the primer registry and prompt", () => {
 	};
 	it("carries the materi tools, ask, and prime_done, and no graded question tool", () => {
 		const names = Object.keys(createPrimerTools({ chatId: "p", chatStore, deliver: () => {}, materi: () => port })).sort();
-		assert.deepEqual(names, ["ask_user_question", "materi_blocks", "materi_exact", "materi_page", "materi_search", "prime_done"]);
+		assert.deepEqual(names, ["ask_user_question", "find", "grep", "ls", "materi_blocks", "materi_exact", "materi_page", "materi_search", "plan_init", "plan_show", "prime_done", "read"]);
 	});
 	it("the primer's materi_page boxes one block per call", async () => {
-		const tools = createPrimerTools({ chatId: "p", chatStore, deliver: () => {}, materi: () => port });
-		const res = await tools.materi_page?.execute("t", { doc: "d.md", page: 1, highlight: [1, 3] });
+		const chatId = newChat("Prime: one block");
+		chatStore.saveTree(chatId, { nodes: [{ id: "slack", title: "Slack" }], edges: [], version: 1 });
+		chatStore.saveMessages(chatId, agreedRoadmap());
+		const tools = createPrimerTools({ chatId, chatStore, deliver: () => {}, materi: () => port });
+		const res = await tools.materi_page?.execute("t", { nodeId: "slack", doc: "d.md", page: 1, highlight: [1, 3] });
 		const text = res?.content.map((c: { type: string; text?: string }) => c.text ?? "").join("");
 		assert.match(String(text), /^materi_page refused: box one block per call/);
 	});
 	it("composes the priming doctrine without the quiz mechanics", () => {
 		const prompt = composeInstructions("primer");
-		assert.match(prompt, /Priming — teach from his own course pages/);
+		assert.match(prompt, /Priming — build each idea from his own pages/);
 		assert.doesNotMatch(prompt, /## The question tools/);
 		assert.doesNotMatch(prompt, /# The probe\n/);
 	});

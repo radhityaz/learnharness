@@ -17,6 +17,8 @@ export interface PlanNode {
 	title: string;
 	/** 1-2 sentences: what this node covers. */
 	summary?: string;
+	/** The part of the map it belongs to (a mermaid subgraph title). */
+	part?: string;
 }
 
 export interface PlanEdge {
@@ -42,6 +44,10 @@ export interface PlanTree {
 /** Derived, never stored: status of a node for the panel (vision §2). */
 export type PlanNodeStatus = "current" | "visited" | "upcoming";
 
+/** How far the learner is on a node (core/roadmap-progress.ts derives it).
+ *  `review` = his last graded answer on it was wrong. */
+export type NodeMark = "none" | "covered" | "review" | "proven";
+
 // ─── derived statuses: position from CALLS, never from results ─────────────
 //
 // (2026-09-11 pivot — docs/archive/probe-teach-split.md §3.) The teacher AUTHORS the
@@ -64,6 +70,11 @@ export type PlanNodeStatus = "current" | "visited" | "upcoming";
 interface PartsCarrier {
 	parts: Array<{ type: string; state?: string; input?: unknown; output?: unknown; pluginQuestion?: unknown }>;
 }
+
+/** Calls whose `nodeId` says where the session stands on the map: the teach
+ * questions, and, with a roadmap agreed up front, the course pages shown and
+ * the probing questions. */
+const NODE_TAGGING_TOOLS: ReadonlySet<string> = new Set(["quiz", "explain", "materi_page", "probe", "recall"]);
 
 export interface DerivedPlanStatuses {
 	/** The node the most recent tagged quiz call is about; null before any. */
@@ -88,7 +99,7 @@ export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarri
 			// Either quizzing tool (quiz/explain) tags position — the mechanic
 			// is a settings switch; the fold recognizes both (owner 2026-09-27).
 			const snapshot = posedPluginQuestionOfPart(part);
-			if (part.pluginQuestion !== undefined ? snapshot?.variant !== "teach" : part.type !== "tool-quiz" && part.type !== "tool-explain") continue;
+			if (part.pluginQuestion !== undefined ? snapshot?.variant !== "teach" : !NODE_TAGGING_TOOLS.has(part.type.slice("tool-".length))) continue;
 			const nodeId = ((snapshot?.input ?? part.input) as { nodeId?: unknown } | undefined)?.nodeId;
 			if (typeof nodeId !== "string" || !ids.has(nodeId)) continue; // untagged/unknown — moves nothing
 			if (runs.at(-1) !== nodeId) runs.push(nodeId);
@@ -142,7 +153,7 @@ export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessag
 		for (const [contentIndex, block] of (content as Array<{ type?: string; name?: string; arguments?: unknown }>).entries()) {
 			const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 			if (block.type !== "toolCall") continue;
-			if (annotation.status !== "absent" ? annotation.status !== "posed" || annotation.snapshot.variant !== "teach" : block.name !== "quiz" && block.name !== "explain") continue;
+			if (annotation.status !== "absent" ? annotation.status !== "posed" || annotation.snapshot.variant !== "teach" : !NODE_TAGGING_TOOLS.has(block.name ?? "")) continue;
 			const input = annotation.status === "posed" ? annotation.snapshot.input : block.arguments;
 			const nodeId = (input as { nodeId?: unknown } | undefined)?.nodeId;
 			if (typeof nodeId !== "string" || !ids.has(nodeId)) continue;

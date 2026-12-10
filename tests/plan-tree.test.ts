@@ -188,7 +188,7 @@ describe("plan_init — the author-once mermaid tool (execute against the real s
 
 	it("only plan_init exists — the seven mutation/tracking tools are gone by design", () => {
 		const tools = planTools({ chatId: "chat_x", chatStore });
-		assert.deepEqual(Object.keys(tools), ["plan_init"]);
+		assert.deepEqual(Object.keys(tools), ["plan_init", "plan_show"]);
 	});
 
 	it("unknown chat returns ok:false with the empty tree", async () => {
@@ -240,7 +240,7 @@ describe("parseMermaidPlan (the constrained mermaid subset)", () => {
 		]);
 	});
 
-	it("rejects: non-slug ids (with the SPECIFIC message), self-loops, subgraphs, missing header, empty", () => {
+	it("rejects: non-slug ids (with the SPECIFIC message), self-loops, unclosed subgraphs, missing header, empty", () => {
 		// The muscle-protein post-mortem (2026-09-11): underscore ids died at
 		// the regex layer with a generic message, and the teacher spent four
 		// plan_init calls hunting punctuation the parser didn't care about.
@@ -255,7 +255,7 @@ describe("parseMermaidPlan (the constrained mermaid subset)", () => {
 			"bad id inside an edge also gets the specific message",
 		);
 		assert.ok(!parse("graph TD\n  a --> a\n").ok, "self-loop");
-		assert.ok(!parse("graph TD\n  subgraph cluster\n").ok, "subgraph");
+		assert.ok(!parse("graph TD\n  subgraph cluster\n").ok, "unclosed subgraph");
 		assert.ok(!parse("digraph G\n  a\n").ok, "wrong header");
 		assert.ok(!parse("%% only a comment\n").ok, "empty plan");
 	});

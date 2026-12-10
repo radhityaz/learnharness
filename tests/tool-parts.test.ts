@@ -31,7 +31,7 @@ const TEACHER_QUIZ = {
 	correctAnswer: "truth",
 	explanation: "Convention-T schematizes truth for the object language.",
 	type: "check", // teach-only role field — the display parse KEEPS it (the dock gates by it)
-	nodeId: "convention-t", // teacher-only field — the display parse must accept and strip it
+	nodeId: "convention-t", level: "understand", // teacher-only field — the display parse must accept and strip it
 };
 
 const PROBER_QUIZ = {
@@ -380,7 +380,7 @@ describe("parseExplainInput: the dock's display seam for explain calls", () => {
 	const good = {
 		question: "Explain why Mercury is hard to observe.",
 		correctAnswer: "Its small angular separation from the Sun — it never strays far from the Sun in our sky.",
-		nodeId: "planet-order", // the teacher's field — STRIPPED by Clean, like quiz
+		nodeId: "planet-order", level: "understand", // the teacher's field — STRIPPED by Clean, like quiz
 		details: "Think about where it appears at dusk.",
 	};
 

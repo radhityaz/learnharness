@@ -9,6 +9,9 @@ import {
 	explainInputProblems,
 	healQuestionArguments,
 	probeQuizInputSchema,
+	roadmapAskInputSchema,
+	roadmapProbeInputSchema,
+	roadmapRecallInputSchema,
 	quizInputObject,
 	quizInputProblems,
 } from "../core/question-core.ts";
@@ -16,9 +19,13 @@ import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import type { JobStore } from "../core/ports.ts";
 import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
-import { planTools, type PlanToolContext } from "./tools/plan.ts";
+import { planShowTool, planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
-import { primeDoneTool, type PrimeDoneContext } from "./tools/prime.ts";
+import { primeDoneTool, ROADMAP_FIRST, type PrimeDoneContext } from "./tools/prime.ts";
+import { hasPrimeDone } from "../core/native-messages.ts";
+import { openedNodes, roadmapState } from "../core/roadmap.ts";
+import { coverageProblem, roundQuestionProblem, roundStateLh, WRITTEN_FROM_ROUND } from "../core/rounds.ts";
+import { roundSession, roundTools, type RoundSession } from "./tools/rounds.ts";
 import { proberGraphTools } from "./tools/graph.ts";
 import { readTool } from "./tools/read.ts";
 import { lsTool } from "./tools/ls.ts";
@@ -159,7 +166,7 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
 	// Phase-correct shape: the teach example LEADS with the required pair
 	// (type, nodeId — the 2026-10-09 drop-order ruling); the probe example
 	// carries no phase metadata at all, exactly like the probe schema.
-	const example = delta.nodeId ? { type: "check" as const, nodeId: "chain-rule", ...quizExampleBody } : quizExampleBody;
+	const example = delta.nodeId ? { type: "check" as const, nodeId: "chain-rule", level: "understand" as const, ...quizExampleBody } : quizExampleBody;
 	return (
 		base +
 		"\nExample arguments — copy the escaping exactly: inside JSON strings a LaTeX backslash is \\\\ and a newline is \\n.\n```json\n" +
@@ -215,6 +222,9 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
 	ctx: Pick<PlanToolContext, "chatId" | "chatStore">,
+	rounds: RoundSession = roundSession(ctx),
+	/** The learner uses multiple choice: written answers wait for exam-level rounds. */
+	writtenLater = false,
 ): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
@@ -226,7 +236,13 @@ export function teachExplainToolFor(
 		execute: async (_toolCallId, input) => {
 			const problems = [...explainInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
+			const at = nodeIdProblemText ? null : rounds.read();
+			const roundProblem = at ? roundQuestionProblem(at.tree, at.state, input) : null;
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
+			else if (roundProblem) problems.push(roundProblem);
+			else if (writtenLater && at && at.state.round < WRITTEN_FROM_ROUND) {
+				problems.push(`Written answers start in round ${WRITTEN_FROM_ROUND}; this round uses quiz.`);
+			}
 			if (problems.length > 0) return invalidInputResult("explain", problems);
 			return questionResult();
 		},
@@ -255,6 +271,63 @@ export const probeExplainTool: AgentTool<typeof explainInputBase> = {
 	},
 };
 
+/** Why a probing question can't stand on the agreed roadmap (null = it can).
+ *  Nodes whose page was shown are open; when no page was shown at all (no
+ *  course material, or the learner skipped the pages) the whole map is. */
+function roadmapProbeProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeId: string, alsoCovers: readonly string[] = []): string | null {
+	const record = ctx.chatStore.getChat(ctx.chatId);
+	const known = record?.tree?.nodes.map((n) => n.id) ?? [];
+	if (!known.includes(nodeId)) {
+		return `nodeId "${nodeId}" is not on the roadmap the learner agreed to. Ask about one of its nodes: ${known.join(", ")}.`;
+	}
+	const opened = openedNodes(record?.messages ?? []).filter((id) => known.includes(id));
+	const asked = [nodeId, ...alsoCovers];
+	const unread = opened.length > 0 ? asked.filter((id) => known.includes(id) && !opened.includes(id)) : [];
+	if (unread.length > 0) {
+		return `Not opened with the learner yet: ${unread.join(", ")}. Probe only what he has read: ${opened.join(", ")}.`;
+	}
+	if (!record?.tree) return null;
+	const state = roundStateLh(record.tree, record.messages);
+	const coverage = coverageProblem(record.tree, nodeId, alsoCovers, 1);
+	if (coverage) return coverage;
+	// Breadth first here too: a topic he got right waits until the others he read had their turn.
+	const waiting = state.open.filter((id) => opened.length === 0 || opened.includes(id));
+	if (waiting.length > 0 && asked.every((id) => state.passed.includes(id))) {
+		return `He already got "${nodeId}" right. Ask about a topic he has read but not been asked about: ${waiting.join(", ")}.`;
+	}
+	return null;
+}
+
+/** The probing tools of a session with an agreed roadmap: the same question,
+ *  plus the node it measures, checked against the map at call time. */
+export function roadmapProbeTools(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): { probe: AgentTool<any>; recall: AgentTool<any> } {
+	const note = " Set `nodeId` (required) to the roadmap node this question measures; a node outside the roadmap or not opened yet is refused.";
+	return {
+		probe: {
+			...probeQuizTool,
+			description: probeQuizTool.description + note,
+			parameters: roadmapProbeInputSchema,
+			execute: async (_toolCallId, input) => {
+				const problems = quizInputProblems(input);
+				const problem = roadmapProbeProblem(ctx, input.nodeId, input.alsoCovers);
+				if (problem) problems.push(problem);
+				return problems.length > 0 ? invalidInputResult("probe", problems) : questionResult();
+			},
+		} as AgentTool<typeof roadmapProbeInputSchema>,
+		recall: {
+			...probeExplainTool,
+			description: probeExplainTool.description + note,
+			parameters: roadmapRecallInputSchema,
+			execute: async (_toolCallId, input) => {
+				const problems = explainInputProblems(input);
+				const problem = roadmapProbeProblem(ctx, input.nodeId, input.alsoCovers);
+				if (problem) problems.push(problem);
+				return problems.length > 0 ? invalidInputResult("recall", problems) : questionResult();
+			},
+		} as AgentTool<typeof roadmapRecallInputSchema>,
+	};
+}
+
 /** The prober's registry context: the probe's own needs (probe_done —
  *  ProbeDoneContext) PLUS the job-dispatch wiring, since the owner ruling
  *  (2026-09-20) puts research + pdf in the probe phase's registry too. */
@@ -277,21 +350,77 @@ export interface ProberToolContext extends ProbeDoneContext {
 
 /** The primer's registry context: prime_done's needs plus the materi port. */
 export interface PrimerToolContext extends PrimeDoneContext {
-	/** Course-material search; the composition root builds the primer only when it returns a port. */
+	/** Course-material search; null = no index: the roadmap comes from his files and the topic itself. */
 	materi: () => MateriSearchPort | null;
+	/** The Priming switch. Off = roadmap only: pages are searched, never shown. Absent = on. */
+	showPages?: boolean;
+	/** Job wiring, so the roadmap can stand on an attached PDF or a checked fact. Absent = no job tools. */
+	jobs?: Pick<ProberToolContext, "jobStore" | "spawn" | "searchAvailable">;
+}
+
+/** The opener's ask: marks the roadmap's approval card and keeps it well-formed. */
+function roadmapAskTool(hasRoadmap: () => boolean): AgentTool<typeof roadmapAskInputSchema> {
+	return {
+		...askUserQuestionTool,
+		parameters: roadmapAskInputSchema,
+		prepareArguments: prepareQuestionArguments,
+		execute: async (_toolCallId, input) => {
+			const problems = askOptionProblems(input.options ?? []);
+			if (input.roadmapApproval) {
+				if (!hasRoadmap()) problems.push("There is no roadmap to agree to yet. Draw it with plan_init first.");
+				if (input.options?.length !== 2 || input.multiSelect) {
+					problems.push("The approval card needs exactly two single-select options: the first agrees to the roadmap, the second asks to change it.");
+				}
+			}
+			return problems.length > 0 ? invalidInputResult("ask_user_question", problems) : questionResult();
+		},
+	} as AgentTool<typeof roadmapAskInputSchema>;
 }
 
 /**
- * The primer's tool set (the phase before the probe): the materi tools
- * (search, exact, page display) + ask + prime_done. No graded question tool:
- * priming shows and explains the source, it never quizzes. prime_done is
- * always on; it is how the phase ends.
+ * The primer's tool set (the session's opening): plan_init for the roadmap,
+ * the materi tools (search, exact, page display), ask, his own files, and
+ * prime_done. No graded question tool: the opening never quizzes. Two rules
+ * are held here rather than left to the prompt:
+ *   - no page is shown, and the phase cannot end, before the learner agreed
+ *     to the latest roadmap;
+ *   - one page per turn, so every idea is followed by his response.
+ * prime_done is always on; it is how the phase ends.
  */
-export function createPrimerTools(ctx: PrimerToolContext): Record<string, AgentTool<any>> {
+export function createPrimerTools(ctx: PrimerToolContext, enabled?: EnabledTools): Record<string, AgentTool<any>> {
+	// The registry is rebuilt every turn, so these are this turn's facts; what
+	// earlier turns did is read from the record.
+	let redrawn = false;
+	let shown = false;
+	const record = () => ctx.chatStore.getChat(ctx.chatId);
+	const refuse = (nodeId: string): string | null => {
+		const chat = record();
+		if (redrawn || roadmapState(chat?.messages ?? []) !== "approved") return ROADMAP_FIRST;
+		if (shown) return "one page per turn. Explain the page you just showed, then end your turn and let him respond.";
+		const known = chat?.tree?.nodes.map((n) => n.id) ?? [];
+		return known.includes(nodeId) ? null : `nodeId "${nodeId}" is not on the roadmap. Its nodes: ${known.join(", ")}.`;
+	};
+	const jobs = ctx.jobs ? jobTools({ chatId: ctx.chatId, ...ctx.jobs }) : {};
 	return healToolRecord({
-		...materiToolsFor(ctx.materi, { chatId: ctx.chatId, chatStore: ctx.chatStore }, { oneBlock: true }),
-		ask_user_question: askUserQuestionTool,
-		...primeDoneTool(ctx),
+		...filterEnabledTools(
+			{
+				...materiToolsFor(
+					ctx.materi,
+					ctx.showPages === false ? undefined : { chatId: ctx.chatId, chatStore: ctx.chatStore },
+					{ oneBlock: true, roadmap: { refuse, onShown: () => { shown = true; } } },
+				),
+				ask_user_question: roadmapAskTool(() => redrawn || roadmapState(record()?.messages ?? []) !== "none"),
+				read: readTool,
+				ls: lsTool,
+				find: findTool,
+				grep: grepTool,
+				...(jobs.research ? { research: jobs.research } : {}),
+				...(jobs.pdf ? { pdf: jobs.pdf } : {}),
+			},
+			enabled,
+		),
+		...planTools(ctx, { opening: true, onSaved: () => { redrawn = true; } }),
+		...primeDoneTool({ ...ctx, redrawn: () => redrawn }),
 	});
 }
 
@@ -326,8 +455,12 @@ export function createProberTools(
 	// AgentTool record BEFORE the filter (a conditional spread of two
 	// differently-typed literals makes the whole object's type a union —
 	// unusable as Record<string, AgentTool<any>> downstream).
+	// With a roadmap agreed up front, every probing question names its node.
+	const record = ctx.chatStore?.getChat(ctx.chatId);
+	const onRoadmap = Boolean(record?.tree?.nodes.length) && hasPrimeDone(record?.messages ?? []);
+	const probing = onRoadmap ? roadmapProbeTools(ctx) : { probe: probeQuizTool, recall: probeExplainTool };
 	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool };
+		mechanics === "free" ? { recall: probing.recall } : { probe: probing.probe };
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry — every tool,
 	// not just the one the latest wobble incident landed on.
@@ -336,6 +469,7 @@ export function createProberTools(
 			{
 				...quizzing,
 				ask_user_question: askUserQuestionTool,
+				...(onRoadmap ? planShowTool(ctx) : {}),
 				// The learner-filesystem set is always-on (user-decided 2026-09,
 				// sources v1): the prober inspects and LOCATES learner-referenced
 				// files while assessing the edge. Read-only by construction.
@@ -393,7 +527,10 @@ function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeI
  *  nodeId is REQUIRED (owner ruling 2026-09-26): the untagged ad-hoc quiz is
  *  gone — off-map checks route through ask_user_question, and the teach
  *  seam (first tagged quiz) is structurally guaranteed. */
-export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): AgentTool<typeof quizInputObject> {
+export function teachQuizToolFor(
+	ctx: Pick<PlanToolContext, "chatId" | "chatStore">,
+	rounds: RoundSession = roundSession(ctx),
+): AgentTool<typeof quizInputObject> {
 	return {
 		name: "quiz",
 		label: "quiz",
@@ -404,7 +541,10 @@ export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStor
 		execute: async (_toolCallId, input) => {
 			const problems = [...quizInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
+			const at = nodeIdProblemText ? null : rounds.read();
+			const roundProblem = at ? roundQuestionProblem(at.tree, at.state, input) : null;
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
+			else if (roundProblem) problems.push(roundProblem);
 			if (problems.length > 0) return invalidInputResult("quiz", problems);
 			return questionResult();
 		},
@@ -478,10 +618,17 @@ export function createTeacherTools(
 	// quiz for the teach explain — one quizzing tool at a time, whichever
 	// the settings arm. ask stays always-on.
 	const mechanics = quizMechanics(enabled);
+	// One view of the rounds for the whole registry, so a verdict or a new
+	// round counts for the next question of the same turn. Written questions
+	// join multiple choice once the rounds reach exam level.
+	const rounds = roundSession(ctx);
+	const written = (rounds.read()?.state.round ?? 1) >= WRITTEN_FROM_ROUND - 1;
 	// Same widening as the prober's (see above) — the conditional spread of
 	// two differently-typed literals collapses into an unusable union type.
 	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { explain: teachExplainToolFor(ctx) } : { quiz: teachQuizToolFor(ctx) };
+		mechanics === "free"
+			? { explain: teachExplainToolFor(ctx, rounds) }
+			: { quiz: teachQuizToolFor(ctx, rounds), ...(written ? { explain: teachExplainToolFor(ctx, rounds, true) } : {}) };
 	// healToolRecord — same standard as the prober's registry (above).
 	return healToolRecord(
 		filterEnabledTools(
@@ -500,6 +647,7 @@ export function createTeacherTools(
 			// only, always on — it shows the learner their own file.
 			show_image: createShowImageTool(ctx),
 			...planTools(ctx),
+			...roundTools(ctx, rounds),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
 			// Course-material search: present only when an index is installed.
 			...materiToolsFor(ctx.materi, { chatId: ctx.chatId, chatStore: ctx.chatStore }),

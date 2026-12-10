@@ -17,8 +17,8 @@ import {
 	type LayoutNode,
 	type PlanLayout,
 } from "@/components/plan-layout";
-import type { PlanBlockData, PlanNodeStatus, PlanTree } from "@/src/core";
-import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
+import type { NodeMark, PlanBlockData, PlanNodeStatus, PlanTree, RoadmapProgress } from "@/src/core";
+import { CORE_ROUNDS, derivedNodeStatus, derivePlanStatuses, progressPercent, roadmapProgress, roundState, roundSummary, type RoundSummary } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
 import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
@@ -297,6 +297,68 @@ const TEXT: Record<PlanNodeStatus, string> = {
 const MONO_BOX = "fill-card stroke-line-strong";
 const MONO_TEXT = `fill-foreground ${LABEL_TYPE}`;
 
+// How far the learner is on each node (core/roadmap-progress.ts). Color never
+// carries it alone: review and proven also wear a badge, and the legend names
+// all four.
+const MARK_BOX: Record<NodeMark, string> = {
+	none: "fill-card stroke-border",
+	covered: "fill-sky-500/15 stroke-sky-500",
+	review: "fill-warning/15 stroke-warning",
+	proven: "fill-success/15 stroke-success",
+};
+const MARK_BADGE: Partial<Record<NodeMark, { glyph: string; fill: string }>> = {
+	review: { glyph: "!", fill: "fill-warning" },
+	proven: { glyph: "✓", fill: "fill-success" },
+};
+const MARK_LABEL: Record<NodeMark, string> = { none: "Belum", covered: "Dibahas", review: "Perlu diulang", proven: "Teruji" };
+const MARK_SWATCH: Record<NodeMark, string> = {
+	none: "border-border bg-card",
+	covered: "border-sky-500 bg-sky-500/15",
+	review: "border-warning bg-warning/15",
+	proven: "border-success bg-success/15",
+};
+const BADGE_R = 6;
+
+/** "Dibahas 8/12 (67%) · Teruji 5/12 (42%)" */
+export function progressLine({ covered, proven, total }: Pick<RoadmapProgress, "covered" | "proven" | "total">): string {
+	const part = (label: string, n: number) => `${label} ${n}/${total} (${progressPercent(n, total)}%)`;
+	return `${part("Dibahas", covered)} · ${part("Teruji", proven)}`;
+}
+
+/** "Ronde 2 dari 3 · Terapkan 5/14" */
+export function roundLine(r: RoundSummary): string {
+	return `Ronde ${r.round}${r.optional ? " (opsional)" : ` dari ${CORE_ROUNDS}`} · ${r.name} ${r.passed}/${r.total}`;
+}
+
+/** The round, the counts, what each color means, and the round part by part. */
+export function PlanProgressLegend({ progress, round }: { progress: Pick<RoadmapProgress, "covered" | "proven" | "total">; round?: RoundSummary }) {
+	return (
+		<span data-testid="plan-progress" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+			{round && <span data-testid="plan-round" className="font-medium tabular-nums text-foreground">{roundLine(round)}</span>}
+			<span className="font-medium tabular-nums text-foreground">{progressLine(progress)}</span>
+			<span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+				{(Object.keys(MARK_LABEL) as NodeMark[]).map((mark) => (
+					<span key={mark} className="flex items-center gap-1.5">
+						<span aria-hidden className={cn("flex size-3 items-center justify-center border text-[9px] leading-none text-foreground", MARK_SWATCH[mark])}>
+							{MARK_BADGE[mark]?.glyph}
+						</span>
+						{MARK_LABEL[mark]}
+					</span>
+				))}
+			</span>
+			{round && round.parts.length > 1 && (
+				<span data-testid="plan-round-parts" className="flex basis-full flex-wrap gap-x-4 gap-y-1 tabular-nums">
+					{round.parts.map((p) => (
+						<span key={p.title} className={p.passed === p.total ? "text-success" : p.passed > 0 ? "text-foreground" : undefined}>
+							{p.title} {p.passed}/{p.total}{p.passed === p.total && <span aria-label="selesai di ronde ini"> ✓</span>}
+						</span>
+					))}
+				</span>
+			)}
+		</span>
+	);
+}
+
 /** The diagram itself: positioned nodes + bezier edges, drawn from the
  *  layout usePlanLayout hands it (`plan`) — every input is data, so SSR
  *  render tests pin the whole thing. The root sets font-family
@@ -317,6 +379,7 @@ export function PlanDiagram({
 	naturalSize,
 	monochrome,
 	fill,
+	markOf,
 }: {
 	/** usePlanLayout's result for these same nodes + edges. */
 	layout: PlanLayout;
@@ -346,6 +409,9 @@ export function PlanDiagram({
 	 *  dock band's marginalia mode, where the diagram must fit BOTH the
 	 *  flank's width and the band's height rather than run width-first. */
 	fill?: boolean;
+	/** Colors every node by how far the learner is on it. Absent = the plain
+	 *  position look. */
+	markOf?: (id: string) => NodeMark;
 }) {
 	// Pad only the full-extent render — the plan window's override viewBox is
 	// a deliberate viewport crop, and the popup keeps its own fit margins.
@@ -431,9 +497,8 @@ export function PlanDiagram({
 				// arrows stay gray even when they point into covered territory
 				// (supersedes round 6's target-only rule); the in-chat block
 				// stays all-white.
-				const dim =
-					!monochrome &&
-					(statusOf(e.from) === "upcoming" || statusOf(e.to) === "upcoming");
+				const ahead = (id: string) => (markOf ? markOf(id) === "none" : statusOf(id) === "upcoming");
+				const dim = !monochrome && (ahead(e.from) || ahead(e.to));
 				return (
 					<path
 						key={`${e.from}->${e.to}`}
@@ -447,6 +512,8 @@ export function PlanDiagram({
 			{nodes.map((n) => {
 				const status = statusOf(n.id);
 				const glow = n.id === glowId && !monochrome;
+				const mark = markOf?.(n.id);
+				const badge = mark && MARK_BADGE[mark];
 				const lines = layout.lines.get(n.id) ?? [n.title];
 				// The box hugs its measured, wrapped lines; text centers in it
 				// both ways — each line's middle sits on its own row's middle
@@ -461,12 +528,15 @@ export function PlanDiagram({
 						transform={`translate(${layout.x.get(n.id) ?? 0}, ${layout.y.get(n.id) ?? 0})`}
 						data-testid={`plan-node-${n.id}`}
 						data-status={status}
+						data-mark={mark}
 					>
+						{/* The label carries the state in words too. */}
+						{mark && <title>{`${n.title}: ${MARK_LABEL[mark]}`}</title>}
 						{/* Rectangular — no corner rounding (owner). */}
 						<rect
 							width={w}
 							height={h}
-							className={monochrome ? MONO_BOX : BOX[status]}
+							className={mark ? MARK_BOX[mark] : monochrome ? MONO_BOX : BOX[status]}
 							strokeWidth={STROKE_W}
 						/>
 						{glow && (
@@ -491,11 +561,19 @@ export function PlanDiagram({
 								y={y0 + i * layout.lineH}
 								textAnchor="middle"
 								dominantBaseline="central"
-								className={monochrome ? MONO_TEXT : TEXT[status]}
+								className={mark && mark !== "none" ? MONO_TEXT : monochrome ? MONO_TEXT : TEXT[status]}
 							>
 								{line}
 							</text>
 						))}
+						{badge && (
+							<g aria-hidden>
+								<circle cx={w - 1} cy={1} r={BADGE_R} className={badge.fill} />
+								<text x={w - 1} y={1} textAnchor="middle" dominantBaseline="central" className="fill-background text-[9px] font-bold">
+									{badge.glyph}
+								</text>
+							</g>
+						)}
 					</g>
 				);
 			})}
@@ -516,6 +594,7 @@ export function PlanBlock({ data, onOpen }: { data: PlanBlockData; onOpen: () =>
 	const markerId = useId().replace(/[^a-zA-Z0-9-]/g, "");
 	const statusMap = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.status] as const)), [data]);
 	const statusOf = (id: string): PlanNodeStatus => statusMap.get(id) ?? "upcoming";
+	const marks = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.mark ?? "none"] as const)), [data]);
 	const plan = usePlanLayout(data);
 	const { appearance } = useAppearance();
 	return (
@@ -538,8 +617,10 @@ export function PlanBlock({ data, onOpen }: { data: PlanBlockData; onOpen: () =>
 			markerId={markerId}
 			pad={GRAPH_PAD}
 			textCap={appearance.proseFontSize}
-			monochrome
+			monochrome={!data.progress}
+			markOf={data.progress ? (id) => marks.get(id) ?? "none" : undefined}
 		/>
+		{data.progress && <span className="mt-3 flex justify-center"><PlanProgressLegend progress={data.progress} round={data.progress.round} /></span>}
 		<PlanLayoutProbe probe={plan.probe} />
 		</button>
 </Hint>
@@ -596,6 +677,8 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 		[tree, messages],
 	);
 	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
+	const progress = useMemo(() => (tree ? roadmapProgress(tree, messages) : null), [tree, messages]);
+	const round = useMemo(() => (tree ? roundSummary(roundState(tree, messages)) : null), [tree, messages]);
 
 	const rootRef = useRef<HTMLDivElement>(null);
 	const layer = useInteractionLayer({
@@ -728,7 +811,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 		>
 			<div className="mb-2 flex items-center gap-2">
 				<span className="text-sm font-medium">The plan</span>
-				<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
+				{progress && <PlanProgressLegend progress={progress} round={round ?? undefined} />}
 				<Hint label="Close" binding="escape" side="left">
 <button
 					type="button"
@@ -779,6 +862,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 								markerId={markerId}
 								pad={POPUP_PAD}
 								naturalSize
+								markOf={(id) => progress?.marks[id] ?? "none"}
 							/>
 						</div>
 						<PlanLayoutProbe probe={plan.probe} />

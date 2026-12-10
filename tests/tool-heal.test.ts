@@ -55,7 +55,7 @@ function whiteheadQuiz(type: unknown, correctAnswer: unknown) {
 		explanation: "What truly *is* cannot come to be or pass away — the flux is appearance.",
 		correctAnswer,
 		type,
-		nodeId: "experience-first",
+		nodeId: "experience-first", level: "understand",
 	};
 }
 

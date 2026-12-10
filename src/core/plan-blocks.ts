@@ -17,8 +17,10 @@
 
 import type { PlanBlockData, PlanTree } from "./contracts.ts";
 import { derivePlanStatusesLh } from "./contracts.ts";
+import { roadmapProgressLh } from "./roadmap-progress.ts";
+import { roundStateLh, roundSummary } from "./rounds.ts";
 import type { LhMessage } from "./native-messages.ts";
-import { newPlanBlockMessage } from "./native-messages.ts";
+import { hasProbeDone, newPlanBlockMessage } from "./native-messages.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 
 /** The message part the chat renderer consumes (TeacherUIDataParts key
@@ -34,8 +36,9 @@ export interface PlanBlockPart {
  *  EMISSION time from the transcript — the block never re-derives. Wave D:
  *  the derivation reads the NATIVE transcript (quiz CALLS only — results
  *  feed nothing, contracts/plan.ts derivePlanStatusesLh). */
-function snapshot(tree: PlanTree, messages: readonly LhMessage[]): PlanBlockData {
+function snapshot(tree: PlanTree, messages: readonly LhMessage[], withProgress = false): PlanBlockData {
 	const statuses = derivePlanStatusesLh(tree, messages);
+	const progress = withProgress ? roadmapProgressLh(tree, messages) : null;
 	return {
 		kind: "full",
 		at: new Date().toISOString(),
@@ -44,8 +47,10 @@ function snapshot(tree: PlanTree, messages: readonly LhMessage[]): PlanBlockData
 			id: n.id,
 			title: n.title,
 			status: statuses.current === n.id ? "current" : statuses.visited.has(n.id) ? "visited" : "upcoming",
+			...(progress ? { mark: progress.marks[n.id] ?? "none" } : {}),
 		})),
 		edges: tree.edges.map((e) => ({ from: e.from, to: e.to })),
+		...(progress ? { progress: { total: progress.total, covered: progress.covered, proven: progress.proven, round: roundSummary(roundStateLh(tree, messages)) } } : {}),
 	};
 }
 
@@ -90,6 +95,39 @@ export function planBlocksFor(
 		if (emitted.has(result.toolCallId)) continue;
 		last = { toolCallId: result.toolCallId };
 	}
-	if (!last) return [];
-	return [newPlanBlockMessage(last.toolCallId, snapshot(tree, transcript))];
+	if (last) return [newPlanBlockMessage(last.toolCallId, snapshot(tree, transcript))];
+	return progressBlockFor(record, newMessages, tree, transcript, emitted);
+}
+
+/** Calls that end a stage, or show the map because the learner is stopping. */
+const STAGE_CALLS: ReadonlySet<string> = new Set(["prime_done", "probe_done", "plan_show"]);
+
+/**
+ * The map again, with its counts: after priming, after the probe, when the
+ * learner stops (plan_show), and once when a round has passed every node.
+ * At most one per turn, and none in a turn that drew the map itself.
+ */
+function progressBlockFor(
+	record: readonly LhMessage[],
+	newMessages: readonly LhMessage[],
+	tree: PlanTree,
+	transcript: readonly LhMessage[],
+	emitted: ReadonlySet<string>,
+): LhMessage[] {
+	const stage = newMessages.findLast(
+		(m) => m.role === "toolResult" && STAGE_CALLS.has(m.toolName) && !emitted.has(m.toolCallId) && (m.details as { ok?: unknown } | undefined)?.ok === true,
+	);
+	if (stage?.role === "toolResult") return [newPlanBlockMessage(stage.toolCallId, snapshot(tree, transcript, true))];
+	if (!hasProbeDone(transcript)) return [];
+	const state = roundStateLh(tree, transcript);
+	if (!state.complete) return [];
+	// Once per round and map: a block since the last authored map already showed it complete.
+	for (const m of record.toReversed()) {
+		if (m.role !== "custom" || m.customType !== "plan-block") continue;
+		const shown = (m.details as { block?: PlanBlockData } | undefined)?.block;
+		if (!shown?.progress) break;
+		const round = shown.progress.round;
+		if (round && round.round === state.round && round.passed >= round.total) return [];
+	}
+	return [newPlanBlockMessage("", snapshot(tree, transcript, true))];
 }

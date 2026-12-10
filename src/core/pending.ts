@@ -168,7 +168,11 @@ const ACTIVITY_LABELS: Record<string, string> = {
 	demo: "Building a demo…",
 	visual: "Making a visual…",
 	pdf: "Reading a PDF…",
-	plan_init: "Drawing up the plan…",
+	plan_init: "Drawing up the roadmap…",
+	plan_show: "Updating the roadmap…",
+	round_status: "Checking the round…",
+	grade_answer: "Grading your answer…",
+	round_next: "Starting the next round…",
 	probe_done: "Concluding the assessment…",
 };
 

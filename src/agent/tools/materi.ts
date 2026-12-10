@@ -70,6 +70,12 @@ function errorText(tool: string, err: unknown): string {
 }
 
 const pageInput = Type.Object({
+	nodeId: Type.Optional(
+		Type.String({ description: "When the session has a map: the id of the node this page belongs to, so the map shows it as covered." }),
+	),
+	alsoCovers: Type.Optional(
+		Type.Array(Type.String(), { maxItems: 5, description: "Other node ids this same page and your explanation of it open, as an array. Only ones you will really explain now." }),
+	),
 	doc: Type.String({ minLength: 1, description: "Document path exactly as materi_search or materi_exact printed it." }),
 	page: Type.Integer({ minimum: 1, description: "Page number." }),
 	highlight: Type.Optional(
@@ -79,6 +85,11 @@ const pageInput = Type.Object({
 		}),
 	),
 	caption: Type.Optional(Type.String({ description: "One short line shown under the page." })),
+});
+
+const roadmapPageInput = Type.Object({
+	...pageInput.properties,
+	nodeId: Type.String({ description: "REQUIRED id of the roadmap node this page opens: one of your plan_init slugs, copied exactly." }),
 });
 
 /** Characters of each block shown in the block list. */
@@ -108,6 +119,9 @@ const blocksInput = Type.Object({
 export interface MateriToolOptions {
 	/** Refuse a materi_page call that boxes more than one block (the primer's rule). */
 	oneBlock?: boolean;
+	/** Roadmap sessions: every page names the node it opens, and `refuse` can
+	 *  turn a call away (with the reason) before anything is shown. */
+	roadmap?: { refuse: (nodeId: string) => string | null; onShown: () => void };
 }
 
 /** materi_blocks: a page's numbered blocks for the agent alone; nothing is shown to the learner. */
@@ -152,8 +166,11 @@ function pageTool(
 			"the next call. The image is not sent back to you. " +
 			(options.oneBlock ? "Box exactly one block per call (highlight: [n]); a call with more is refused. " : "") +
 			"Boxes surround whole blocks; a figure is one block, so parts inside a diagram cannot be boxed separately.",
-		parameters: pageInput,
-		execute: serverExecute("materi_page", pageInput, async ({ doc, page, highlight, caption }): Promise<ImageFileResult | string> => {
+		parameters: options.roadmap ? roadmapPageInput : pageInput,
+		execute: serverExecute("materi_page", options.roadmap ? roadmapPageInput : pageInput, async (args): Promise<ImageFileResult | string> => {
+			const { doc, page, highlight, caption } = args;
+			const refusal = options.roadmap?.refuse((args as { nodeId?: string }).nodeId ?? "");
+			if (refusal) return `materi_page refused: ${refusal} Nothing was shown.`;
 			const wanted = [...new Set(highlight ?? [])];
 			if (options.oneBlock && wanted.length > 1) {
 				return (
@@ -175,6 +192,7 @@ function pageTool(
 				width: view.width,
 				height: view.height,
 			});
+			options.roadmap?.onShown();
 			const trimmed = caption?.trim();
 			const details: ShowImageDetails = {
 				path: `${doc} | p. ${page}`,
@@ -186,7 +204,11 @@ function pageTool(
 			};
 			const boxed = view.highlighted.length > 0 ? ` with block ${view.highlighted.join(", ")} boxed` : "";
 			const lines = [`Shown to the learner: ${doc} p. ${page}${boxed}.`];
-			if (options.oneBlock) {
+			if (options.roadmap) {
+				lines.push(
+					"Explain this one idea to him now in short visible reply text (your thinking is hidden from him), then end your turn so he can respond. No further page opens until he has.",
+				);
+			} else if (options.oneBlock) {
 				lines.push(
 					view.highlighted.length > 0
 						? `Now write your explanation of block ${view.highlighted.join(", ")} to him as visible reply text (your thinking is hidden from him) before you call materi_page again.`

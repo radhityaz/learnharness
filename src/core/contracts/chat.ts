@@ -8,7 +8,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
-import type { PlanNodeStatus, PlanTree } from "./plan.ts";
+import type { NodeMark, PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
@@ -31,6 +31,10 @@ export interface ChatRecord {
 	imageSnapshots?: Record<string, ImageSnapshot>;
 	/** The session's kind; an absent field reads as teach. */
 	kind?: ChatKind;
+	/** How a Teach session opens. "roadmap": the learner agrees to a roadmap
+	 * before any course page or question. Stamped at creation; absent on
+	 * practice sessions and on records older than the roadmap opening. */
+	opening?: "roadmap";
 	/** The session's plan tree, written by the native plan tools. */
 	tree?: PlanTree;
 	/** Append-only usage log, separate from message history: one entry per billed
@@ -250,6 +254,13 @@ export const HANDOFF_TEXT =
 	"Take your time here and really think this through. " +
 	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes.";
 
+/** The same wake when the learner already agreed to a roadmap before the
+ *  probe: the teacher works from that map instead of drawing a new one. */
+export const ROADMAP_HANDOFF_TEXT =
+	"Next: teach me along the roadmap I already agreed to. Use the probe's assessment to decide which nodes to repair first and which I already hold. " +
+	"Tell me briefly what the probe showed and which node we start with, then end your turn. " +
+	"Keep this roadmap; if its scope, order or goal should change, show me the change and wait for my agreement.";
+
 // ─── Practice sessions (owner, 2026-10-04) — marker + ack texts ──────────────
 // Single-sourced here per the marker law: the model-facing text of every
 // custom marker lives in core/contracts, never in the flattening seam.
@@ -301,8 +312,17 @@ export interface PlanBlockData {
 	current: string | null;
 	/** All nodes of the authored tree. Statuses are the snapshot's,
 	 * derived at emission time — the block never re-derives at render. */
-	nodes: Array<{ id: string; title: string; status: PlanNodeStatus }>;
+	nodes: Array<{ id: string; title: string; status: PlanNodeStatus; mark?: NodeMark }>;
 	edges: Array<{ from: string; to: string }>;
+	/** Set on the maps shown again at the end of a stage (or when the learner
+	 * stops): how far he was at that moment. Absent on the map as authored. */
+	progress?: {
+		total: number;
+		covered: number;
+		proven: number;
+		/** The breadth-first round at that moment (core/rounds.ts). */
+		round?: { round: number; name: string; optional: boolean; passed: number; total: number; parts: Array<{ title: string; passed: number; total: number }> };
+	};
 }
 
 /** Saved-session summary with a message count instead of full history.

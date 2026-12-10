@@ -43,6 +43,7 @@ import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import {
 	CONCLUDE_ACK_TEXT,
 	HANDOFF_TEXT,
+	ROADMAP_HANDOFF_TEXT,
 	NEXT_PROBLEM_TEXT,
 	THINKING_LABEL,
 } from "./contracts/chat.ts";
@@ -268,12 +269,12 @@ export function newAnswerResult(
 
 /** The probe→teach handoff wake: scaffolding, not speech — the model reads
  *  HANDOFF_TEXT, the UI renders the quiet system line. */
-export function newHandoffMessage(chatId: string): LhMarkerMessage {
+export function newHandoffMessage(chatId: string, roadmap = false): LhMarkerMessage {
 	return {
 		id: `steer_probe_${chatId}`,
 		role: "custom",
 		customType: "probe-handoff",
-		content: HANDOFF_TEXT,
+		content: roadmap ? ROADMAP_HANDOFF_TEXT : HANDOFF_TEXT,
 		display: true,
 		details: { chatId },
 		timestamp: Date.now(),
@@ -969,9 +970,10 @@ export const PRIMING_TOOLS = new Set(["materi_search", "materi_exact", "materi_p
  * activity (a materi tool call): the primer always opens with a search, so
  * a record without one is an ordinary probing session (an older record, or
  * one started before materials were installed) and never drops back into
- * priming.
+ * priming. A session created with the roadmap opening (`roadmapFirst`) needs
+ * no such trace: it stays with the primer until prime_done or a probe call.
  */
-export function primingOpen(messages: readonly LhMessage[], offered: boolean): boolean {
+export function primingOpen(messages: readonly LhMessage[], offered: boolean, roadmapFirst = false): boolean {
 	if (!offered) return false;
 	if (hasPrimeDone(messages)) return false;
 	let assistantTurns = 0;
@@ -986,7 +988,7 @@ export function primingOpen(messages: readonly LhMessage[], offered: boolean): b
 			if (PRIMING_TOOLS.has(block.name)) primed = true;
 		}
 	}
-	return assistantTurns === 0 || primed;
+	return assistantTurns === 0 || primed || roadmapFirst;
 }
 
 /** Every toolResult id in the record — answer-event validation (the call

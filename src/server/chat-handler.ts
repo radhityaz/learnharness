@@ -676,18 +676,23 @@ export async function handleChatInput(
 	// Both share this whole composition (write-ahead persist, liveness,
 	// steers, usage, extraction) — only the agent differs.
 	const teaching = hasProbeDone(agentMessages);
-	// PRIMING (the phase before the probe): offered only for teach sessions
-	// when a materi index is installed and the Priming switch is on; the
-	// record decides whether it is still open (core/native-messages.ts
-	// primingOpen). Switching it off mid-priming hands the session to the probe.
-	const primingPort = !teaching && record.kind !== "practice" && primingEnabled(effective) ? (() => {
+	// THE OPENING (before the probe): the primer draws the roadmap, waits for
+	// the learner's agreement, then walks his course pages. Every session
+	// created with opening "roadmap" has it, with or without a materi index.
+	// Older records get it only when an index is installed and the Priming
+	// switch is on. The record decides whether it is still open
+	// (core/native-messages.ts primingOpen). The switch decides whether pages
+	// are shown; the roadmap comes first either way.
+	const roadmapFirst = record.opening === "roadmap";
+	const showPages = primingEnabled(effective);
+	const primingPort = !teaching && record.kind !== "practice" && (roadmapFirst || showPages) ? (() => {
 		try {
 			return materiSearchPort();
 		} catch {
 			return null; // a broken index never blocks the session; it just probes
 		}
 	})() : null;
-	const priming = primingPort !== null && primingOpen(agentMessages, true);
+	const priming = !teaching && record.kind !== "practice" && (roadmapFirst || primingPort !== null) && primingOpen(agentMessages, true, roadmapFirst);
 	// BYOK (owner, 2026-09-22): the conversation chain was resolved by the
 	// turn gate above (chat.model override → strong slot → refused) — the
 	// engine build is pure from here; thinking levels clamp natively.
@@ -813,6 +818,12 @@ export async function handleChatInput(
 						chatStore: stores.chatStore,
 						deliver: (steer) => void deliverJobResult(steer),
 						materi: () => primingPort,
+						showPages,
+						jobs: {
+							jobStore: stores.jobStore,
+							spawn: (job, input) => void jobRunner.runJob(job.id, input),
+							searchAvailable,
+						},
 					},
 					agentOpts,
 				)

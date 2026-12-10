@@ -176,7 +176,7 @@ const incompleteProbes: Array<[string, () => LhMessage[]]> = [
 	["result without a call", () => [probeResult()]],
 	["wrong call id", () => [probeCall(), probeResult({ toolCallId: "other" })]],
 	["wrong result tool name", () => [probeCall(), probeResult({ toolName: "plan_init" })]],
-	["wrong call tool name", () => [assistantWithCall("probe", "plan_init", {}), probeResult()]],
+	["wrong call tool name", () => [assistantWithCall("probe", "research", {}), probeResult()]],
 	["result before the call", () => [probeResult(), probeCall()]],
 	["failed calling generation", () => [failedProbeCall("error"), probeResult({ details: { ok: true } })]],
 	["aborted calling generation", () => [failedProbeCall("aborted"), probeResult({ details: { ok: true } })]],

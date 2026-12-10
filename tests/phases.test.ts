@@ -113,9 +113,9 @@ test("phaseAt3 and phaseTimeline: explicit probe refusals never advance the UI p
 	assert.deepEqual(phaseTimeline(messages), ["probe", "probe", "probe", "plan", "teach"]);
 });
 
-test("phaseAt3: legacy transcripts without probe_done read as probe (no backwards compat — data wiped)", () => {
+test("phaseAt3: a roadmap drawn before any probe activity reads as prime", () => {
 	const legacy = phaseAt3([user("teach me lacan"), assistantTool("plan_init", "output-available", PLAN_OK)]);
-	assert.equal(legacy, "probe", "plan_init alone never flips a phase post-split");
+	assert.equal(legacy, "prime", "the opening roadmap never flips to plan");
 });
 
 test("phaseTimeline: folds messages into phase spans for the dividers", () => {

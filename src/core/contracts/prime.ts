@@ -1,10 +1,10 @@
 /**
  * Priming-phase contracts (the phase BEFORE the probe).
  *
- * When course materials are installed (the materi index), a teaching
- * session opens with the PRIMER: it finds the source pages for the
- * learner's topic, shows them (materi_page), boxes one block at a time and
- * explains it. Nothing is quizzed. The primer concludes with `prime_done`
+ * A teaching session opens with the PRIMER: it draws the roadmap
+ * (plan_init) and waits for the learner's agreement, then walks the course
+ * pages node by node (materi_page), one idea per turn, with the learner
+ * responding to each. Nothing is graded. The primer concludes with `prime_done`
  * once the learner says they are ready (or right away when there is
  * nothing to show, or the learner wants to skip). The first concluded
  * `prime_done` is the prime→probe seam: the prober is constructed from
@@ -58,5 +58,5 @@ export const PRIME_DONE_ACK_TEXT =
 
 /** The model-facing text of the prime→probe handoff wake. */
 export const PRIME_HANDOFF_TEXT =
-	"Next: probe what I now hold. I have just read the source pages above with the primer; its prime_done summary says what was covered. " +
-	"Measure my understanding from there, as your instructions describe. Do not re-teach the pages.";
+	"Next: probe what I now hold, along the roadmap I agreed to. The primer's prime_done summary says which of its nodes I have read with it. " +
+	"Ask only about those nodes (or the whole map if no pages were shown), and name the node in every question. Do not re-teach the pages.";

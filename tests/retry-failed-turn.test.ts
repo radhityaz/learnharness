@@ -51,7 +51,7 @@ const QUIZ_INPUT = {
 	correctAnswer: "Mercury",
 	explanation: "Mercury is the innermost planet.",
 	type: "check",
-	nodeId: "planet-order",
+	nodeId: "planet-order", level: "understand",
 };
 
 const networkFailure: FauxResponseStep = () => { throw new Error("fetch failed"); };

@@ -40,6 +40,6 @@ export function usePrimingAvailable(): boolean {
 }
 
 export const TEACH_OPENING = {
-	priming: "The teacher will open with your course pages, then probe what you already know.",
-	probe: "The teacher will open by probing what you already know.",
+	priming: "The teacher will open with a roadmap for you to agree to, then your course pages, then questions.",
+	probe: "The teacher will open with a roadmap for you to agree to, then probe what you already know.",
 } as const;

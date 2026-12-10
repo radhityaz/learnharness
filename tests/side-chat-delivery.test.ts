@@ -39,7 +39,7 @@ const { POST: dismissRoute } = await import("../app/api/chats/[id]/dismiss/route
 const { applyParkedDismissal, parkDismissal } = await import("../src/server/dismissal-park.ts");
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
-const args = { type: "check", nodeId: "continuity", question: "Which is continuous?", options: [{ label: "A", value: "a" }, { label: "B", value: "b" }], correctAnswer: "b", explanation: "SECRET-KEY" };
+const args = { type: "check", nodeId: "continuity", level: "understand", question: "Which is continuous?", options: [{ label: "A", value: "a" }, { label: "B", value: "b" }], correctAnswer: "b", explanation: "SECRET-KEY" };
 const at = "2026-11-05T00:00:00Z";
 function fixture() {
 	const faux = createFauxCore({});

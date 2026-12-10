@@ -24,6 +24,8 @@
  *   a --> b         — requires edge (from = prerequisite); ==>, -.-> are
  *                     synonyms; chains a --> b --> c expand to pairs
  *   a[title] --> b[title] — inline labels anywhere an endpoint appears
+ *   subgraph title … end  — the part of the map the nodes first named inside
+ *                     it belong to (also `subgraph id["title"]`); not nested
  * Bare endpoints register as nodes; forward references are fine; duplicate
  * edges dedupe; the first label a node gets wins.
  */
@@ -52,6 +54,7 @@ const ARROW_RE = /-->|==>|-\.->/;
 // with a generic parse error. The muscle-protein post-mortem: underscores
 // failed HERE, the actionable message never fired, and the teacher spent
 // four attempts hunting punctuation the parser didn't care about.
+const SUBGRAPH_RE = /^subgraph\s+(?:[^\s\[\]]+\s*\[([^\[\]]+)\]|(.+))$/i;
 const ENDPOINT_RE = /^([^\s()\[\]]+)\s*(?:\[([^\[\]]*)\]|\(\s*"([^"]*)"\s*\)|\(([^()]*)\))?$/;
 
 interface Endpoint {
@@ -89,6 +92,9 @@ export function parseMermaidPlan(mermaid: string): PlanParseResult {
 	}
 
 	const nodes = new Map<string, string>(); // id → title (first label wins)
+	const parts = new Map<string, string>(); // id → the part it was first named in
+	let part: string | null = null;
+	let partLine = 0;
 	const edges: PlanEdge[] = [];
 	const seenEdges = new Set<string>();
 
@@ -99,6 +105,7 @@ export function parseMermaidPlan(mermaid: string): PlanParseResult {
 			);
 			return;
 		}
+		if (part && (!nodes.has(id) || (label && nodes.get(id) === id))) parts.set(id, part);
 		if (!nodes.has(id)) nodes.set(id, label && label.length > 0 ? label : id);
 		else if (label && label.length > 0 && nodes.get(id) === id) nodes.set(id, label);
 	};
@@ -107,6 +114,22 @@ export function parseMermaidPlan(mermaid: string): PlanParseResult {
 		const line = lines[i]?.trim() ?? "";
 		const no = i + 1;
 		if (line.length === 0 || line.startsWith("%%")) continue;
+
+		if (/^subgraph\b/i.test(line)) {
+			const m = line.match(SUBGRAPH_RE);
+			const title = (m?.[1] ?? m?.[2] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+			if (part) problems.push(`line ${no}: subgraphs can't be nested. Close "${part}" with \`end\` first.`);
+			if (!title) problems.push(`line ${no}: a subgraph needs a title, e.g. \`subgraph CPM\`.`);
+			part = title || part;
+			partLine = no;
+			continue;
+		}
+		if (/^end$/i.test(line)) {
+			part = null;
+			continue;
+		}
+		// Layout hint inside a subgraph: ours to decide.
+		if (/^direction\s+(td|tb|lr|rl|bt)$/i.test(line)) continue;
 
 		// Edges (incl. chains): split on any arrow spelling; every segment is
 		// an endpoint, consecutive pairs become requires-edges.
@@ -145,7 +168,7 @@ export function parseMermaidPlan(mermaid: string): PlanParseResult {
 			const node = parseEndpoint(line);
 			if (!node) {
 				problems.push(
-					`line ${no}: can't parse \`${line}\` — ids are the strict part (lowercase slugs: a-z, 0-9, hyphens, underscores); node lines (\`slug[title]\`) and requires-edges (\`a --> b\`) are the accepted forms; subgraphs, styles, and classes are not part of the subset.`,
+					`line ${no}: can't parse \`${line}\` — ids are the strict part (lowercase slugs: a-z, 0-9, hyphens, underscores); node lines (\`slug[title]\`) and requires-edges (\`a --> b\`) and \`subgraph Title\` … \`end\` are the accepted forms; styles and classes are not part of the subset.`,
 				);
 				continue;
 			}
@@ -153,8 +176,10 @@ export function parseMermaidPlan(mermaid: string): PlanParseResult {
 		}
 	}
 
+	if (part) problems.push(`line ${partLine}: the subgraph "${part}" is never closed. End it with \`end\` on its own line.`);
+
 	const plan: ParsedPlan = {
-		nodes: [...nodes.entries()].map(([id, title]) => ({ id, title })),
+		nodes: [...nodes.entries()].map(([id, title]) => ({ id, title, ...(parts.has(id) ? { part: parts.get(id)! } : {}) })),
 		edges,
 	};
 	if (problems.length > 0) return { ok: false, problems };

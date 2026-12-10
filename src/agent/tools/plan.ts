@@ -3,6 +3,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import type { PlanToolResult, PlanTree } from "../../core/contracts.ts";
 import type { ChatStore } from "../../core/ports.ts";
+import { roadmapProgressLh } from "../../core/roadmap-progress.ts";
 import { createTree, PlanTreeError } from "../../core/plan-tree.ts";
 import { parseMermaidPlan } from "./mermaid-plan.ts";
 
@@ -55,20 +56,30 @@ const planInitInput = Type.Object({
 		description:
 			"A mermaid graph block (any direction), e.g.:\ngraph TD\n  primitives[Number primitives] --> operators[Arithmetic operators] --> expressions[Evaluating expressions]\n" +
 			"The only strict rule: ids are permanent lowercase slugs (a-z, 0-9, hyphens/underscores) — checks reference them via nodeId. " +
-			"Titles are free single-line text; `-->` means 'from = prerequisite' (chains fine); no subgraphs, styles, or classes.",
+			"Titles are free single-line text; `-->` means 'from = prerequisite' (chains fine). " +
+			"When the session covers several parts, put each part in `subgraph Part Title` … `end` (not nested). No styles or classes.",
 	}),
 });
 
-export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> {
+const OPENING_DESCRIPTION =
+	"Draw or REDRAW the session's roadmap: the map of everything this session will cover, which the learner sees beside your message and must agree to before anything starts. " +
+	"Build it from his course pages (search first), not from memory. " +
+	"A mermaid graph block (any direction): one node per line (`slug[Short Title]`; slugs are permanent lowercase ids: a-z, 0-9, hyphens/underscores), " +
+	"`-->` edges meaning 'from must be understood before to' (chains fine). Put nodes in the order you will teach them, and each part of a larger scope in its own `subgraph Part Title` … `end`. " +
+	"Redrawing it needs his agreement again.";
+
+/** `opening` is the roadmap drawn before the lesson (the primer's); `onSaved`
+ *  tells the caller a new map was stored in this turn. */
+export function planTools(ctx: PlanToolContext, options: { opening?: boolean; onSaved?: () => void } = {}): Record<string, AgentTool<any>> {
 	return {
 		plan_init: {
 			name: "plan_init",
 			label: "plan_init",
-			description:
+			description: options.opening ? OPENING_DESCRIPTION :
 				"Write or REWRITE this session's plan map — the dependency graph the learner follows live in the plan window. " +
 				"Call once right after the probe concludes, to present the map; re-call whenever the map is wrong (the new block replaces the old tree). " +
 				"A mermaid graph block (any direction): one node per line (`slug[Short Title]` — slugs are permanent lowercase ids: a-z, 0-9, hyphens/underscores), " +
-				"`-->` edges meaning 'from must be understood before to' (chains fine). 5–15 nodes: a map, not a syllabus — one reasoning step per node, compress. " +
+				"`-->` edges meaning 'from must be understood before to' (chains fine). Cover everything the session is meant to cover, not just the first part, and put each part in `subgraph Part Title` … `end`: the rounds go across the whole map. " +
 				"Every check you fire names the node it assesses via `nodeId`; where the lesson stands derives from those tags.",
 			parameters: planInitInput,
 			execute: serverExecute("plan_init", planInitInput, async ({ mermaid }) => {
@@ -88,6 +99,7 @@ export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> 
 					// edge endpoints, self-loops, cycles → PlanTreeError).
 					const next = createTree(parsed.plan.nodes, parsed.plan.edges);
 					chatStore.saveTree(chatId, next);
+					options.onSaved?.();
 					// Context diet: content = the validated nodeIds + the reminder (the
 				// ids just became binding for every quiz/explain call); details =
 					// the full tree for the record/UI — the plan popup's latestTree
@@ -104,6 +116,30 @@ export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> 
 					if (err instanceof PlanTreeError) return { ok: false, error: err.message };
 					throw err;
 				}
+			}),
+		},
+		...planShowTool(ctx),
+	};
+}
+
+const planShowInput = Type.Object({});
+
+/** plan_show: put the map with its current counts into the chat. The block
+ *  itself is attached when the turn is saved (core/plan-blocks.ts). */
+export function planShowTool(ctx: PlanToolContext): Record<string, AgentTool<any>> {
+	return {
+		plan_show: {
+			name: "plan_show",
+			label: "plan_show",
+			description:
+				"Show the learner his map again with how far he is: which nodes are covered, which are proven, which need another look. " +
+				"Call it when he says he is stopping for now, or asks how far he is. Returns the same counts and the node to continue with. Takes no input.",
+			parameters: planShowInput,
+			execute: serverExecute("plan_show", planShowInput, async () => {
+				const record = ctx.chatStore.getChat(ctx.chatId);
+				if (!record?.tree?.nodes.length) return { ok: false, error: "There is no map in this session yet." };
+				const { covered, proven, total, marks, next } = roadmapProgressLh(record.tree, record.messages);
+				return { text: JSON.stringify({ ok: true, covered: `${covered}/${total}`, proven: `${proven}/${total}`, nodes: marks, next }), details: { ok: true } };
 			}),
 		},
 	};

@@ -45,7 +45,7 @@ const PRACTICE_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "16-mental-m
 /** Shared fragments the PRIMER composes: voice, accuracy, side conversations
  *  and formatting. The question/confidence/thinking-field mechanics stay out
  *  (the primer poses no graded questions). */
-const PRIMER_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "35-side-conversations.md", "40-formatting.md"];
+const PRIMER_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "30-learner-files.md", "35-side-conversations.md", "40-formatting.md"];
 
 /** Absolute path for an override file (unchecked — validate first). */
 function overrideFileFor(segmentPath: string): string {

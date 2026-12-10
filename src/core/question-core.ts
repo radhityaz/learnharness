@@ -285,6 +285,24 @@ const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("chec
 });
 
 
+/** The round's level and the other nodes one question stands for (core/rounds.ts). */
+const questionLevel = Type.Union(
+	[Type.Literal("understand"), Type.Literal("apply"), Type.Literal("exam"), Type.Literal("evaluate"), Type.Literal("create"), Type.Literal("beyond")],
+	{
+		description:
+			"REQUIRED. The level this question asks at, as a bare word. It must be the active round's level: " +
+			"round 1 understand, 2 apply, 3 exam, 4 evaluate, 5 create, 6 and later beyond. " +
+			"A lower level is accepted only to repair a node he just got wrong.",
+	},
+);
+const alsoCovers = Type.Optional(
+	Type.Array(Type.String(), {
+		description:
+			"Other node ids the answer really depends on, as an array. A right answer passes them too; a wrong one counts only against nodeId. " +
+			"Leave out nodes the question merely mentions.",
+	}),
+);
+
 /** The TEACH-side quiz object. The required pair leads the property
  *  order (owner, 2026-10-09): glm-5.3 dropped `type`/`nodeId` on long
  *  calls BECAUSE they trailed every content field — fields generated
@@ -297,10 +315,11 @@ export const quizInputObject = Type.Object({
 			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
 			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you). " +
 			"The lesson's position on the map derives from these tags (the node the latest tagged question is about is " +
-			"where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on " +
-			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
+			"where the map stands; earlier ones count as visited). " +
 			"For off-map checks use ask_user_question.",
 	}),
+	level: questionLevel,
+	alsoCovers,
 	...quizInputBase.properties,
 });
 
@@ -312,6 +331,15 @@ export const quizInputObject = Type.Object({
  *  quizInputBase (the old superRefine never reached the wire — it ran at
  *  the call boundary, where quizInputProblems runs now). */
 export const probeQuizInputSchema = quizInputBase;
+
+/** The probe-side position field, used only when the learner agreed to a
+ *  roadmap before the probe: every probing question names its node. */
+const probeNodeId = Type.String({
+	description:
+		"REQUIRED id of the roadmap node this question measures: one of the node ids of the roadmap the learner agreed to. " +
+		"A question outside the roadmap, or on a node not opened yet, is refused.",
+});
+export const roadmapProbeInputSchema = Type.Object({ nodeId: probeNodeId, alsoCovers, ...quizInputBase.properties });
 
 /** The DISPLAY parse for persisted quiz calls (tool-parts.ts): the base
  *  + `type` as an OPTIONAL plain string (old records carry none, and
@@ -353,6 +381,9 @@ export const explainInputBase = Type.Object({
 	),
 });
 
+/** The probe-side recall object when a roadmap exists (see roadmapProbeInputSchema). */
+export const roadmapRecallInputSchema = Type.Object({ nodeId: probeNodeId, alsoCovers, ...explainInputBase.properties });
+
 /** The TEACH-side explain object: base + the plan-position field (same
  *  semantics as the quiz's nodeId — the seam recognizes BOTH tools). */
 /** The TEACH-side explain object: base + the teaching-cycle role field
@@ -366,10 +397,11 @@ export const explainInputObject = Type.Object({
 			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
 			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you). " +
 			"The lesson's position on the map derives from these tags (the node the latest tagged question is about is " +
-			"where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on " +
-			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
+			"where the map stands; earlier ones count as visited). " +
 			"For off-map checks use ask_user_question.",
 	}),
+	level: questionLevel,
+	alsoCovers,
 	...explainInputBase.properties,
 });
 
@@ -421,6 +453,18 @@ export const askInputSchema = Type.Object({
 	multiSelect: Type.Optional(
 		Type.Boolean({ description: "Set to true to allow multiple answers to the same question." }),
 	),
+});
+/** The opener's ask: the shared fields plus the mark that makes a card the
+ *  roadmap's approval card. The gate reads the answer (core/roadmap.ts). */
+export const roadmapAskInputSchema = Type.Object({
+	roadmapApproval: Type.Optional(
+		Type.Boolean({
+			description:
+				"true ONLY on the card that asks the learner to agree to the roadmap you just drew. Give two options, in his " +
+				"language: the FIRST means he agrees to the roadmap, the SECOND means he wants to change it. Only the first one opens the lesson.",
+		}),
+	),
+	...askInputSchema.properties,
 });
 // Ask's option sanity (labels non-empty, values distinct — ask is not
 // graded, but duplicate values break the dock's value keying) runs at the

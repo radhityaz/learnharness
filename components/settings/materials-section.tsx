@@ -104,7 +104,7 @@ export function MaterialsSection({
 						status === undefined
 							? "Checking your course materials…"
 							: installed
-								? "Before any question, the tutor walks you through the original pages of your course materials"
+								? "After you agree to the roadmap, the tutor walks you through the original pages of your course materials, before any question"
 								: "Needs indexed course materials (none found)"
 					}
 					testid="priming-row"
