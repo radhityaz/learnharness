@@ -31,7 +31,7 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	visual: VisualCard,
 	// A learner image shown as-is (issue #363): the picture itself, inline.
 	show_image: ImageCard,
-	// Priming: an original course page (boxes drawn by code), at full column width.
+	// Priming: an original course page (boxes drawn by code), smaller when it repeats.
 	materi_page: MateriPageCard,
 	// Course-material search and the tutor-only page read: quiet one-liners
 	// with the query (or document and page) as the headline.

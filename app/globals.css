@@ -196,6 +196,21 @@ body {
 	line-height: var(--lh-prose-leading);
 }
 
+/* The tutor's explanations (owner decisions 2026-12-10): looser lines and a
+   measure of about 70 characters (34.8 x the prose size) for running text,
+   centred in the column so it does not hug the left edge. Tables, code and
+   diagrams may use the full column. */
+.lh-lesson .lh-prose {
+	line-height: 1.7;
+}
+.lh-lesson .lh-prose > * {
+	margin-inline: auto;
+}
+.lh-lesson .lh-prose > :where(p, ul, ol, blockquote, hr, h1, h2, h3, h4, h5, h6, [data-testid="md-callout"]) {
+	width: 100%;
+	max-width: calc(var(--lh-prose-size) * 34.8);
+}
+
 /* Transcript width (Appearance → Transcript width; session pages). The
    setting X (rem, on <html> as --lh-transcript-max) is a DOCK-container
    width: at X the transcript's text column lines up with the edges of a

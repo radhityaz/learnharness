@@ -1,5 +1,6 @@
 "use client";
 
+import { createContext, useContext } from "react";
 import { DownloadIcon, MaximizeIcon } from "lucide-react";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
@@ -59,17 +60,40 @@ export function ImageCard({ part }: ArtifactPartProps) {
 	return <StoredImageCard details={image} />;
 }
 
+/** Tool calls whose course page was already shown earlier in the session. */
+export const RepeatedMateriPagesContext = createContext<ReadonlySet<string>>(new Set());
+
+/** The materi_page calls that show a page the transcript already showed.
+ *  The path carries document and page; only the boxed block differs. Pure. */
+export function repeatedMateriPages(
+	messages: readonly { parts: readonly { type: string; state?: string; toolCallId?: string; output?: unknown }[] }[],
+): ReadonlySet<string> {
+	const seen = new Set<string>();
+	const repeated = new Set<string>();
+	for (const message of messages) {
+		for (const part of message.parts) {
+			if (part.type !== "tool-materi_page" || part.state !== "output-available" || !isShowImageDetails(part.output)) continue;
+			if (seen.has(part.output.path)) {
+				if (part.toolCallId) repeated.add(part.toolCallId);
+			} else seen.add(part.output.path);
+		}
+	}
+	return repeated;
+}
+
 /** Priming's course page (materi_page): same stored snapshot as show_image,
- *  shown at the column's full width so the slide text is readable, and
- *  labelled with its document and page instead of "Image". */
+ *  labelled with its document and page instead of "Image". Owner decision
+ *  2026-12-10: a page takes two thirds of the column the first time and one
+ *  third when it returns with another block boxed; a click opens it large. */
 export function MateriPageCard({ part }: ArtifactPartProps) {
+	const repeated = useContext(RepeatedMateriPagesContext).has(part.toolCallId);
 	if (part.state !== "output-available") return <ToolCallCard part={part} />;
 	const image = part.output;
 	if (!isShowImageDetails(image)) {
 		// A refused or failed call carries no image: keep the quiet tool-call line.
 		return <ToolCallCard part={part} />;
 	}
-	return <StoredImageCard details={image} variant="page" />;
+	return <StoredImageCard details={image} variant={repeated ? "page-repeat" : "page"} />;
 }
 
 /** "materi-inbox/x/Slide Kuliah/Week 3.pdf | p. 6" → { title: "Week 3", page: "6" }. Pure — exported for tests. */
@@ -83,38 +107,47 @@ export function materiPageLabel(path: string): { title: string; page: string | n
 	return { title, page };
 }
 
-function StoredImageCard({ details, variant = "figure" }: { details: ShowImageDetails; variant?: "figure" | "page" }) {
+type ImageVariant = "figure" | "page" | "page-repeat";
+
+function StoredImageCard({ details, variant = "figure" }: { details: ShowImageDetails; variant?: ImageVariant }) {
 	const { image, failed } = useImageSnapshot(details.snapshotId);
 	if (!image) return <div className="my-4 text-sm text-muted-foreground" role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
 	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} variant={variant} />;
 }
 
 /** Resolved presentation shared by inline display, download and fullscreen. */
-export function ImagePresentation({ image, variant = "figure" }: { image: ImageSnapshot & Pick<ShowImageDetails, "path" | "caption">; variant?: "figure" | "page" }) {
-	const page = variant === "page" ? materiPageLabel(image.path) : null;
+export function ImagePresentation({ image, variant = "figure" }: { image: ImageSnapshot & Pick<ShowImageDetails, "path" | "caption">; variant?: ImageVariant }) {
+	const page = variant !== "figure" ? materiPageLabel(image.path) : null;
 	const overlay = useSessionMermaid();
 	const save = () => {
 		const bytes = Uint8Array.from(atob(image.data), (c) => c.charCodeAt(0));
 		downloadFile(imageDownloadName(image), bytes, image.mimeType);
 	};
+	const open = overlay ? () => overlay.openFigure(imageSvgDocument(image), false) : undefined;
+	const alt = image.caption ?? (page ? `${page.title}${page.page ? `, page ${page.page}` : ""}` : baseName(image.path));
+	const picture = (
+		/* An in-memory image from the record; no Next image optimization. */
+		/* eslint-disable-next-line @next/next/no-img-element */
+		<img
+			src={`data:${image.mimeType};base64,${image.data}`}
+			alt={alt}
+			width={image.width}
+			height={image.height}
+			className={page ? "block h-auto w-full" : "block h-auto w-auto max-h-[60vh] max-w-full"}
+			draggable={false}
+		/>
+	);
 	return (
 		/* Auto dimensions let the width/60vh constraints scale the whole picture
 		   proportionally, never enlarge it. The wrapper hugs its displayed width;
 		   w-0 + min-w-full keeps the caption from widening the card. */
-		<figure className={page ? "my-4 w-full" : "my-4 mx-auto w-fit max-w-full"} data-testid={page ? "materi-page-card" : "image-card"}>
+		<figure className={page ? (variant === "page-repeat" ? "my-4 mx-auto w-1/3 min-w-56 max-w-full" : "my-4 mx-auto w-2/3 min-w-72 max-w-full") : "my-4 mx-auto w-fit max-w-full"} data-testid={page ? "materi-page-card" : "image-card"}>
 			<div className={page ? "w-full overflow-hidden rounded-lg" : "w-fit max-w-full overflow-hidden rounded-lg"}>
-				{/* An in-memory image from the record; no Next image optimization. */}
-				{/* eslint-disable-next-line @next/next/no-img-element */}
-				<img
-					src={`data:${image.mimeType};base64,${image.data}`}
-					alt={image.caption ?? (page ? `${page.title}${page.page ? `, page ${page.page}` : ""}` : baseName(image.path))}
-					width={image.width}
-					height={image.height}
-					// A course page is read, not glanced at: full column width,
-					// no height cap (a portrait handout page would shrink to a stamp).
-					className={page ? "block h-auto w-full" : "block h-auto w-auto max-h-[60vh] max-w-full"}
-					draggable={false}
-				/>
+				{page && open ? (
+					<button type="button" onClick={open} aria-label={`Enlarge ${alt}`} title="Enlarge" data-testid="materi-page-enlarge" className="block w-full cursor-zoom-in">
+						{picture}
+					</button>
+				) : picture}
 			</div>
 			<figcaption className="mt-2 flex w-0 min-w-full items-start justify-between gap-2">
 				<div className="flex min-w-0 items-baseline gap-2">
@@ -148,7 +181,7 @@ export function ImagePresentation({ image, variant = "figure" }: { image: ImageS
 							type="button"
 							aria-label="Open image fullscreen"
 							title="Open fullscreen"
-							onClick={() => overlay.openFigure(imageSvgDocument(image), false)}
+							onClick={open}
 							data-testid="image-open"
 							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>

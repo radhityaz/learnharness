@@ -48,7 +48,7 @@ import type { PiEngine } from "../src/agent/models.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { VisualOutputCard } from "../components/artifacts/visual-card.tsx";
-import { ImageCard, ImagePresentation, imageDownloadName, imageSvgDocument } from "../components/artifacts/image-card.tsx";
+import { ImageCard, ImagePresentation, imageDownloadName, imageSvgDocument, repeatedMateriPages } from "../components/artifacts/image-card.tsx";
 import { artifactRenderers } from "../components/artifacts/index.ts";
 
 // The key-presence gate (see demos.test.tsx): the runner's model checks
@@ -519,6 +519,26 @@ describe("image cards", () => {
 			assert.ok(!html.includes('object-cover'), 'never crop');
 		});
 	}
+
+	it("a course page is two thirds of the column first and one third when it returns", () => {
+		const first = renderToStaticMarkup(<ImagePresentation image={details} variant="page" />);
+		const again = renderToStaticMarkup(<ImagePresentation image={details} variant="page-repeat" />);
+		assert.match(first, /<figure class="[^"]*\bw-2\/3\s/);
+		assert.match(again, /<figure class="[^"]*\bw-1\/3\s/);
+		assert.ok(!first.includes("materi-page-enlarge"), "enlarging needs the session overlay context");
+	});
+
+	it("repeatedMateriPages marks only later showings of the same document page", () => {
+		const page = (toolCallId: string, n: number, state = "output-available") => ({
+			type: "tool-materi_page", state, toolCallId,
+			output: state === "output-available" ? { path: `materi-inbox/x/Lean.pdf | p. ${n}`, snapshotId: "a".repeat(64), mimeType: "image/png", width: 10, height: 5 } : undefined,
+		});
+		const repeated = repeatedMateriPages([
+			{ parts: [page("failed", 11, "output-error"), page("a", 11), { type: "text" }, page("b", 11)] },
+			{ parts: [page("c", 12), page("d", 11)] },
+		]);
+		assert.deepEqual([...repeated], ["b", "d"]);
+	});
 
 	it("a failed call keeps the quiet tool-call card with the path; a malformed output falls back", () => {
 		const failed = renderToStaticMarkup(
