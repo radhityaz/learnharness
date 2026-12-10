@@ -32,6 +32,7 @@ const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cj
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
+const { attachRendererRecovery } = require("./renderer-recovery.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -403,6 +404,11 @@ function createWindow(url, beforeLoad) {
 		return { action: "deny" };
 	});
 
+	attachRendererRecovery(win, {
+		log,
+		freeMemoryMB: () => Math.round(process.getSystemMemoryInfo().free / 1024),
+	});
+
 	beforeLoad?.(win);
 	void win.loadURL(url);
 	// Zoom truth reaches the renderer for EVERY load (reload, nav): the
@@ -676,6 +682,12 @@ async function main() {
 	app.on("before-quit", killServer);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
+
+	// GPU, network and other helper processes restart on their own; only their
+	// cause needs keeping, next to the window crashes it may explain.
+	app.on("child-process-gone", (_event, details) => {
+		if (details.reason !== "clean-exit") log(`helper process gone: type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`);
+	});
 
 	await app.whenReady();
 
